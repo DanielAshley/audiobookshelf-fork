@@ -13,10 +13,16 @@
 #   ./scripts/update-to-latest-release.sh --dry-run # show what would happen
 #
 # Requirements:
-#   - 'upstream' remote must point to the original creator (advplyr/audiobookshelf)
-#   - SSH key configured (recommended per AGENTS.md)
+#   - 'upstream' remote must point to the original creator (advplyr/audiobookshelf) on GitHub
+#   - 'origin' remote must point to your GitLab fork (git@gitlab.com:DanielAshley/audiobookshelf.git)
+#   - SSH key configured for GitLab (as per AGENTS.md)
 #
-# Note: This script now manages the 'main' branch (after you set it as default on GitHub).
+# Remotes convention (after switch to GitLab):
+#   origin   = your GitLab repo (primary)
+#   github   = your old GitHub fork (DanielAshley/audiobookshelf)
+#   upstream = original creator on GitHub (advplyr/audiobookshelf)
+#
+# Note: This script manages the 'main' branch only.
 #
 # What it does:
 #   1. Fetches all tags from upstream
