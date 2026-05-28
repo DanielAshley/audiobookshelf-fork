@@ -2,8 +2,8 @@
 #
 # update-to-latest-release.sh
 #
-# Purpose: Update this fork's master branch to the latest *stable release tag*
-#          from the original creator (advplyr), never to post-release master commits.
+# Purpose: Update this fork's main branch to the latest *stable release tag*
+#          from the original creator (advplyr), never to post-release commits.
 #
 # This matches the "latest stable release only" workflow.
 #
@@ -16,11 +16,13 @@
 #   - 'upstream' remote must point to the original creator (advplyr/audiobookshelf)
 #   - SSH key configured (recommended per AGENTS.md)
 #
+# Note: This script now manages the 'main' branch (after you set it as default on GitHub).
+#
 # What it does:
 #   1. Fetches all tags from upstream
 #   2. Finds the highest semantic version tag (vX.Y.Z)
 #   3. Stashes any local changes (including untracked)
-#   4. Hard resets master to that tag
+#   4. Hard resets main to that tag
 #   5. Force-pushes with lease to your fork (origin)
 #   6. Restores your stashed changes
 #
@@ -73,8 +75,10 @@ if ! git remote get-url origin >/dev/null 2>&1; then
 fi
 
 CURRENT_BRANCH=$(git branch --show-current)
-if [[ "$CURRENT_BRANCH" != "master" && "$CURRENT_BRANCH" != "main" ]]; then
-    echo "WARNING: You are on branch '$CURRENT_BRANCH', not master/main."
+TARGET_BRANCH="main"
+
+if [[ "$CURRENT_BRANCH" != "$TARGET_BRANCH" && "$CURRENT_BRANCH" != "master" ]]; then
+    echo "WARNING: You are on branch '$CURRENT_BRANCH', not $TARGET_BRANCH."
     if [[ "$YES" != true ]]; then
         read -rp "Continue anyway? [y/N] " ans
         [[ "$ans" =~ ^[Yy]$ ]] || exit 1
@@ -111,8 +115,8 @@ fi
 
 echo "This will:"
 echo "  • Stash any uncommitted work (including untracked files)"
-echo "  • Hard reset 'master' to $LATEST_TAG"
-echo "  • Force-push (with lease) to your fork (origin/master)"
+echo "  • Hard reset '$TARGET_BRANCH' to $LATEST_TAG"
+echo "  • Force-push (with lease) to your fork (origin/$TARGET_BRANCH)"
 echo "  • Restore your stashed work"
 echo ""
 
@@ -139,12 +143,12 @@ else
     STASHED=false
 fi
 
-echo "==> Checking out master and resetting to $LATEST_TAG..."
-git checkout -q master
+echo "==> Checking out $TARGET_BRANCH and resetting to $LATEST_TAG..."
+git checkout -q "$TARGET_BRANCH"
 git reset --hard "$LATEST_TAG"
 
 echo "==> Pushing to your fork (origin) via SSH..."
-git push --force-with-lease origin master
+git push --force-with-lease origin "$TARGET_BRANCH"
 
 if [[ "$STASHED" == true ]]; then
     echo "==> Restoring your stashed changes..."
@@ -152,7 +156,7 @@ if [[ "$STASHED" == true ]]; then
 fi
 
 echo ""
-echo "✅ Done. Your master branch is now at the latest stable release: $LATEST_TAG"
+echo "✅ Done. Your $TARGET_BRANCH branch is now at the latest stable release: $LATEST_TAG"
 echo ""
 echo "To do this again in the future, just run:"
 echo "  ./scripts/update-to-latest-release.sh"
