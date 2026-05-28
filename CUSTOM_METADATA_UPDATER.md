@@ -27,8 +27,9 @@ I have developed a better metadata management system in the separate **book-proc
 
 - [ ] Add a new server setting: `disableBuiltinMetadataUpdater` (or similar)
 - [ ] Disable / short-circuit calls to `Scanner.quickMatchLibraryItem` and `BookFinder.search` during automatic scans
+- [x] Add `DISABLE_BUILTIN_METADATA_UPDATER=true` env var (done via Docker)
 - [ ] Modify or bypass `AbsMetadataFileScanner` behavior when external management is preferred
-- [ ] Prevent "Match All" and background metadata refresh from running
+- [ ] Prevent background metadata refresh from running in other places
 - [ ] Document how to use the external book-processor tool with this Audiobookshelf instance
 - [ ] (Optional) Keep a manual "Force External Metadata Sync" button or API endpoint
 
@@ -37,6 +38,33 @@ I have developed a better metadata management system in the separate **book-proc
 - `origin`   = GitLab (primary) — `git@gitlab.com:DanielAshley/audiobookshelf.git`
 - `github`   = Old GitHub fork (reference only)
 - `upstream` = advplyr/audiobookshelf on GitHub (for occasional merges of stable releases)
+
+## Docker Usage (Recommended)
+
+This branch includes Docker support for easy testing of your metadata changes:
+
+```bash
+# 1. Rebuild + restart cleanly (recommended)
+./rebuild.sh
+
+# 2. Or manually:
+docker compose build
+docker compose up -d
+```
+
+### Disabling the Builtin Metadata Updater
+
+Add this environment variable (already documented in `docker-compose.yml`):
+
+```yaml
+environment:
+  - DISABLE_BUILTIN_METADATA_UPDATER=true
+```
+
+When enabled:
+- Quick Match calls return early (no external fetching)
+- "Match All" / library matching is skipped
+- Your external book-processor metadata will not be overwritten
 
 ## How to work on this branch
 
