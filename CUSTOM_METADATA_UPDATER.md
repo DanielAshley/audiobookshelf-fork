@@ -62,9 +62,9 @@ environment:
 ```
 
 When enabled:
-- Quick Match calls return early (no external fetching)
-- "Match All" / library matching is skipped
-- Your external book-processor metadata will not be overwritten
+- "Match All" and automatic cover/metadata fetching during scans are blocked
+- Manual Quick Match from the UI **still works** (you can use it if needed until you build your own)
+- Your external book-processor metadata will not be overwritten by automatic processes
 
 ## How to work on this branch
 

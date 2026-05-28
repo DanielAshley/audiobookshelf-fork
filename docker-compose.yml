@@ -46,12 +46,12 @@ services:
       - TZ=Etc/UTC
 
       # === Custom Metadata Control (for this fork) ===
-      # Set to "true" to completely disable Audiobookshelf's built-in metadata updater.
-      # This prevents Quick Match, "Match All", and automatic external metadata
-      # fetching during scans from overwriting your metadata.
+      # Set to "true" to disable automatic/bulk metadata updating.
+      # - "Match All" and automatic cover/metadata fetching during library scans are blocked.
+      # - Manual Quick Match from the UI **still works** (so you can use it sparingly if needed).
       #
-      # Recommended when using an external tool (like your book-processor repo)
-      # for metadata management.
+      # This is the recommended setting when managing metadata externally
+      # via your book-processor tool.
       # - DISABLE_BUILTIN_METADATA_UPDATER=true
 
       # Optional: Set log level (debug, info, warn, error)
