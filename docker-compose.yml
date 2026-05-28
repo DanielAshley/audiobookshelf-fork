@@ -45,6 +45,15 @@ services:
       # Timezone (change to your local timezone)
       - TZ=Etc/UTC
 
+      # === Custom Metadata Control (for this fork) ===
+      # Set to "true" to completely disable Audiobookshelf's built-in metadata updater.
+      # This prevents Quick Match, "Match All", and automatic external metadata
+      # fetching during scans from overwriting your metadata.
+      #
+      # Recommended when using an external tool (like your book-processor repo)
+      # for metadata management.
+      # - DISABLE_BUILTIN_METADATA_UPDATER=true
+
       # Optional: Set log level (debug, info, warn, error)
       # - LOG_LEVEL=info
 

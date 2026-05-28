@@ -35,6 +35,11 @@ class Scanner {
    * @returns {Promise<{updated: boolean, libraryItem: Object}>}
    */
   async quickMatchLibraryItem(apiRouterCtx, libraryItem, options = {}) {
+    if (process.env.DISABLE_BUILTIN_METADATA_UPDATER === 'true') {
+      Logger.info('[Scanner] Builtin metadata updater is disabled (DISABLE_BUILTIN_METADATA_UPDATER=true)')
+      return { warning: 'Builtin metadata updater is disabled' }
+    }
+
     const provider = options.provider || 'google'
     const searchTitle = options.title || libraryItem.media.title
     const searchAuthor = options.author || libraryItem.media.authorName
@@ -470,6 +475,11 @@ class Scanner {
    * @param {import('../models/Library')} library
    */
   async matchLibraryItems(apiRouterCtx, library) {
+    if (process.env.DISABLE_BUILTIN_METADATA_UPDATER === 'true') {
+      Logger.info('[Scanner] Builtin metadata updater is disabled (DISABLE_BUILTIN_METADATA_UPDATER=true) - skipping Match All')
+      return
+    }
+
     if (library.mediaType === 'podcast') {
       Logger.error(`[Scanner] matchLibraryItems: Match all not supported for podcasts yet`)
       return
