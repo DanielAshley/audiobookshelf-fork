@@ -1,91 +1,89 @@
 # TODO — Personal AI-driven Audiobookshelf
 
-This file is the backlog for turning this fork into a personalized, AI-assisted library for a large
-(1000+ book) personal collection. Metadata and covers are produced upstream by the **book-processor**
-pipeline (`/mnt/hdd1/git/book-processor`); this server must surface that data and **never overwrite it**.
+Backlog for turning this fork into a personalized, AI-assisted library for a large (1000+ book) personal
+collection. Metadata + covers come from the **book-processor** pipeline (`/mnt/hdd1/git/book-processor`);
+this server must surface that data and **never overwrite it**.
 
-## How to use this file (for the executor agent)
+> **Loop executor:** read **`LOOP_TASK.md`** first — it defines exactly how to pick, do, verify, and close
+> out a single task. Do **one** task per loop fire.
 
-1. Work on **one unchecked `[ ]` item at a time**. Do not batch unrelated items.
-2. Before coding, **break the chosen item into smaller subtasks** (read the referenced files, design, implement, test).
-3. Implement on the `todo` branch. Keep changes scoped to the one item.
-4. **Verify** it (run the relevant tests / start the app / exercise the endpoint) before moving on.
-5. Tick the box (`[x]`), then commit with a message referencing the epic + item.
-6. Prefer **reusing existing code** (noted file paths below) over writing new subsystems.
-7. AI features are **opt-in** and must **degrade gracefully** when Ollama is unreachable — never a hard dependency.
-8. Assume a **single primary user**, but keep data keyed per-user where the schema already is.
+## Conventions
 
-Epics are roughly ordered by priority/dependency. Epic 4 (Ollama layer) is a prerequisite for Epics 5 and 6.
+- Tasks are atomic and ID'd (`T<epic>.<n>`), each sized for **~1 hour**.
+- Work them **top to bottom** — order encodes priority + dependencies.
+- Status: `[ ]` todo · `[x]` done · `[~]` in progress / WIP (see LOOP_TASK.md for when to use).
+- Each task has a **Done when:** line = the acceptance check that lets you tick the box.
+- "Deps:" lists task IDs that must be `[x]` first. Skip a task if its deps aren't done and move to the next eligible one.
+- Epic 4 (Ollama layer) gates Epics 5 & 6.
 
 ---
 
-## Epic 1 — Don't overwrite book-processor metadata (finish the fork's core purpose)
+## Epic 1 — Don't overwrite book-processor metadata
 
-Builds on the existing `DISABLE_BUILTIN_METADATA_UPDATER` work.
+- [ ] **T1.1** Create a single config helper `server/utils/metadataUpdaterConfig.js` exporting `isBuiltinMetadataUpdaterDisabled()`; replace the duplicated raw-string checks in `server/scanner/Scanner.js:17` and `server/scanner/BookScanner.js:981`. Deps: none. Done when: both files import the helper, no remaining `process.env.DISABLE_BUILTIN_METADATA_UPDATER` string literals in scanner/, server still boots.
+- [ ] **T1.2** Guard the cover fetch in `server/managers/CoverSearchManager.js:136` (`BookFinder.search`) with the helper — early-return + debug log when disabled. Deps: T1.1. Done when: with the flag on, no `BookFinder.search` call fires from CoverSearchManager (verified by log/added test).
+- [ ] **T1.3** Audit the 3 manual search endpoints in `server/controllers/SearchController.js:96,123,194`; add code comments documenting that they stay enabled (user-initiated) even when the flag is on, and note this in `CUSTOM_METADATA_UPDATER.md`. Deps: T1.1. Done when: comments present + doc note added; no behavior change.
+- [ ] **T1.4** Research-only: trace `server/scanner/AbsMetadataFileScanner.js` and document exactly which book fields it can overwrite during a scan. Write findings to `docs/metadata-overwrite-audit.md`. Deps: none. Done when: doc lists each field + the code path that writes it.
+- [ ] **T1.5** Implement: in `AbsMetadataFileScanner.js`, when the flag is on, do not overwrite already-populated curated fields (per T1.4 audit). Deps: T1.4. Done when: a re-scan with the flag on leaves existing metadata intact (manual check or test).
+- [ ] **T1.6** Add `disableBuiltinMetadataUpdater` boolean to `server/objects/settings/ServerSettings.js` (default false) with (de)serialization. Deps: none. Done when: setting persists across restart and appears in the settings API payload.
+- [ ] **T1.7** Make `isBuiltinMetadataUpdaterDisabled()` return true if EITHER the env var OR the new server setting is set (env wins as override). Deps: T1.1, T1.6. Done when: toggling either source flips behavior.
+- [ ] **T1.8** Add a UI toggle for the setting in the client settings page (find under `client/pages/config/`). Deps: T1.6. Done when: toggle reads/writes the setting and reflects current state.
+- [ ] **T1.9** Update the `CUSTOM_METADATA_UPDATER.md` checklist to reflect what's now done. Deps: T1.1–T1.8. Done when: checklist boxes match reality.
 
-- [ ] Centralize the flag check into one helper/config module (currently duplicated raw strings in `server/scanner/Scanner.js:17` and `server/scanner/BookScanner.js:981`).
-- [ ] Apply the flag to the remaining fetch path in `server/managers/CoverSearchManager.js:136` (`BookFinder.search`).
-- [ ] Decide + document behavior of the manual search endpoints in `server/controllers/SearchController.js:96,123,194` under the flag (user-initiated — likely keep, but make the intent explicit).
-- [ ] Make `server/scanner/AbsMetadataFileScanner.js` read/respect book-processor fields without overwriting curated values.
-- [ ] Promote the flag to a real server setting in `server/objects/settings/ServerSettings.js` with a UI toggle (keep the env var as an override).
-- [ ] Update the `CUSTOM_METADATA_UPDATER.md` checklist to reflect what's now done.
+## Epic 2 — Prefer embedded / sidecar covers
 
-## Epic 2 — Prefer embedded / sidecar covers (no remote cover fetching)
+- [ ] **T2.1** Research-only: document the current cover-resolution order in `server/managers/CoverManager.js` + the cover logic in `server/scanner/BookScanner.js`. Write to `docs/cover-resolution.md`. Deps: none. Done when: doc shows where covers are chosen/fetched/written.
+- [ ] **T2.2** On scan, extract and use the **embedded `covr` cover** from the audio file as the item cover when present. Deps: T2.1. Done when: a book with only an embedded cover shows that cover after scan.
+- [ ] **T2.3** On scan, use a **sidecar `.jpg`/`.png`** in the book's folder as the cover when present (define precedence vs embedded in the doc). Deps: T2.1. Done when: a book with a folder image shows it after scan.
+- [ ] **T2.4** When the flag is on, ensure cover refresh/fetch never replaces an existing embedded/sidecar cover. Deps: T2.2, T2.3, T1.7. Done when: refreshing a flagged item keeps the local cover.
 
-book-processor embeds the cover into the MP4 `covr` atom (`book-processor/audiobook_pipeline/metadata_apply.py:61`).
+## Epic 3 — Metadata display overhaul
 
-- [ ] On scan, prefer the **embedded cover** (`covr`) or a **`.jpg`/`.png` in the book's folder** as the displayed cover, over any fetched cover (`server/managers/CoverManager.js`, cover logic in `server/scanner/BookScanner.js`).
-- [ ] Ensure cover refresh never replaces an embedded/sidecar cover when the flag is on.
+- [ ] **T3.1** Research-only: review `/mnt/hdd1/git/book-processor` (`audiobook_pipeline/metadata_apply.py`, `metadata_extract.py`, `metadata_lookup.py`, `process_audiobooks.py`) and write a complete embedded-tag + sidecar-field inventory to `docs/book-processor-fields.md`. Deps: none. Done when: every written tag/field is listed with its tag name + meaning.
+- [ ] **T3.2** Map each book-processor field → ABS book metadata field; list fields ABS has no native slot for (e.g. `asin`). Append to `docs/book-processor-fields.md`. Deps: T3.1. Done when: mapping table + gap list exist.
+- [ ] **T3.3** Decide + document storage for gap fields (ABS custom metadata vs new columns). Deps: T3.2. Done when: a chosen approach is recorded with rationale.
+- [ ] **T3.4** Research-only: verify which embedded tags the scanner currently ingests (`server/scanner/BookScanner.js`, parsers in `server/utils/parsers/`). Note gaps in the doc. Deps: T3.1. Done when: ingest gaps listed.
+- [ ] **T3.5** Implement ingestion for any missing book-processor tags identified in T3.4 (store per T3.3). Deps: T3.3, T3.4. Done when: a scanned book exposes the previously-missing fields via API.
+- [ ] **T3.6** Redesign the item detail view core layout (confirm path under `client/pages/item/`) to prominently show the populated book-processor fields. Deps: T3.2. Done when: detail page emphasizes real fields, de-emphasizes empty ones.
+- [ ] **T3.7** Surface the gap/custom fields (e.g. `asin`, `narrator`) in the detail view. Deps: T3.5, T3.6. Done when: custom fields render when present.
 
-## Epic 3 — Metadata display overhaul (research-driven)
+## Epic 4 — Ollama integration layer (gates Epics 5 & 6)
 
-- [ ] **Research**: review `/mnt/hdd1/git/book-processor` (`audiobook_pipeline/metadata_apply.py`, `metadata_extract.py`, `metadata_lookup.py`, `process_audiobooks.py`) and enumerate every embedded tag + sidecar field actually written. Observed so far: `title, subtitle, series, series_part, asin, isbn, year/date, publisher, description, narrator, artist, albumartist, album, composer, genre, comment`. Record a field inventory.
-- [ ] Map each book-processor field → ABS book metadata field; identify gaps (fields ABS has no native slot for, e.g. `asin`) and decide storage (custom metadata fields).
-- [ ] Redesign the item detail view (confirm path under `client/pages/item/`) to prominently surface the fields book-processor provides and de-emphasize unused ones.
-- [ ] Verify the scanner ingests those embedded tags on import (`server/scanner/BookScanner.js`, parsers in `server/utils/parsers/`).
+- [ ] **T4.1** Add `server/utils/ollama.js`: base URL + model from settings/env (`http://localhost:11434` default), request timeout, a JSON-mode prompt helper, and a `isReachable()` health check. Deps: none. Done when: a unit/manual call returns parsed JSON and fails gracefully (no throw) when Ollama is down.
+- [ ] **T4.2** Add AI settings to `server/objects/settings/ServerSettings.js`: `aiEnabled`, `ollamaUrl`, `ollamaModel`, `suggestionRefreshHours`. Deps: none. Done when: settings persist + appear in API payload.
+- [ ] **T4.3** Add a client settings UI section for the T4.2 settings (under `client/pages/config/`). Deps: T4.2. Done when: fields read/write the settings.
+- [ ] **T4.4** Create a `Suggestion` model + migration (`server/models/Suggestion.js`): userId, type (`next-book`|`purchase`), libraryItemId (nullable for purchases), title/author/series fields, score, rationale, generatedAt. Deps: none. Done when: migration runs clean and the table exists.
+- [ ] **T4.5** Add a manual "refresh suggestions" API endpoint that (re)generates and caches suggestions for the user. Deps: T4.1, T4.4. Done when: hitting the endpoint populates/updates the Suggestion table.
+- [ ] **T4.6** Wire background generation: regenerate on library scan complete / new-book added and on the `suggestionRefreshHours` interval (reuse task/cron infra in `server/managers/`). Deps: T4.5. Done when: adding a book triggers a (debounced) regeneration.
 
-## Epic 4 — Ollama integration layer (foundation for AI features)
+## Epic 5 — AI "Next Book" suggestions
 
-Hybrid: cached results + a manual "Refresh suggestions" trigger. Mirror book-processor's Ollama env
-conventions (`OLLAMA_*`, base URL `http://localhost:11434`). **Prerequisite for Epics 5 & 6.**
-
-- [ ] Add an Ollama client util (`server/utils/ollama.js`): base URL + model from settings/env, timeout, JSON-mode prompt helper, graceful degradation when Ollama is down.
-- [ ] Add settings to `server/objects/settings/ServerSettings.js`: enable AI, Ollama URL, model name, refresh cadence.
-- [ ] Add a new DB model/table (e.g. `server/models/Suggestion.js`) caching per-user suggestions (owned-next-book AND not-owned purchases) with generated-at timestamp, signal/score, and LLM rationale.
-- [ ] Background generation: trigger on library scan / new-book-added and on a periodic interval (reuse task/cron infra in `server/managers/`); add a manual refresh endpoint.
-
-## Epic 5 — AI "Next Book" suggestions (deterministic score + LLM re-rank)
-
-Extends the personalized shelves system (`server/models/LibraryItem.js:338` `getPersonalizedShelves`, served at
-`GET /api/libraries/:id/personalized`).
-
-- [ ] Compute a deterministic feature/score per candidate from existing signals:
-  - series-next (reuse `getLibraryItemsContinueSeries` in `server/utils/queries/libraryFilters.js`) → strong positive
-  - finished prior book in series (`MediaProgress.isFinished`, `server/models/MediaProgress.js`) → positive; a **new book added to a series whose prior book is finished** → trigger/boost
-  - **half-abandoned penalty**: `progress` between thresholds (e.g. 0.1–0.85), not finished, not recently active → negative weight (`MediaProgress.progress`, `currentTime`, `hideFromContinueListening`)
-- [ ] Feed the top-scored candidates to Ollama to re-rank + produce a one-line "why" per suggestion.
-- [ ] Surface as a new shelf (`id: 'ai-suggestions'`) in `getPersonalizedShelves`, reading from the Suggestion cache.
-- [ ] Render the shelf + rationale in the client (`client/components/app/BookShelfCategorized.vue`, `client/components/app/BookShelfRow.vue`).
+- [ ] **T5.1** Implement a pure, unit-testable scorer (`server/utils/suggestionScorer.js`): series-next = strong positive, finished-prior-in-series = positive, half-abandoned (`progress` 0.1–0.85, not finished, not recently active) = negative. Reuse `getLibraryItemsContinueSeries` (`server/utils/queries/libraryFilters.js`) and `MediaProgress` (`server/models/MediaProgress.js`). Deps: none. Done when: function returns ranked scores for sample input (covered by T8.4 tests).
+- [ ] **T5.2** Add the "new book added to a series whose prior book is finished" boost to the scorer. Deps: T5.1. Done when: such candidates rank above baseline series-next.
+- [ ] **T5.3** Use `ollama.js` to re-rank the top-N scored candidates and produce a one-line rationale each; persist into the Suggestion table as `type=next-book`. Deps: T4.5, T5.1. Done when: refresh populates next-book suggestions with rationales (and still works if Ollama is down, falling back to deterministic order).
+- [ ] **T5.4** Add an `ai-suggestions` shelf to `getPersonalizedShelves` (`server/models/LibraryItem.js:338`) reading from the Suggestion cache. Deps: T5.3. Done when: `GET /api/libraries/:id/personalized` includes the shelf.
+- [ ] **T5.5** Render the shelf + rationale in the client (`client/components/app/BookShelfCategorized.vue`, `BookShelfRow.vue`). Deps: T5.4. Done when: the shelf shows on the home page with per-book "why".
 
 ## Epic 6 — "Suggested Purchases" (books you don't own)
 
-Series-gap detection + LLM discovery; stored separately (these are not library items).
-
-- [ ] Series-gap detection: for series where the user finished book N but the library has no N+1, mark N+1 as a purchase suggestion (series sequence logic in `server/utils/queries/seriesFilters.js`).
-- [ ] LLM "you might like": prompt Ollama with reading history to propose titles **not** in the library; validate against owned items to avoid duplicates; flag uncertainty (hallucination risk).
-- [ ] Persist purchase suggestions in the Suggestion table; add an API endpoint + a dedicated **Suggested Purchases** page/section in the client.
-- [ ] (Optional) include outbound search links (Goodreads/Audible search URL) per suggestion — no account integration.
+- [ ] **T6.1** Implement series-gap detection: series where the user finished book N but the library has no N+1 (series sequence logic in `server/utils/queries/seriesFilters.js`). Deps: T4.4. Done when: a query returns concrete missing next-in-series titles.
+- [ ] **T6.2** Add LLM "you might like" generation via `ollama.js`: propose titles NOT in the library from reading history; validate against owned items to drop duplicates; flag low confidence. Deps: T4.5. Done when: refresh yields deduped not-owned suggestions.
+- [ ] **T6.3** Persist purchase suggestions (`type=purchase`) and add an API endpoint to fetch them. Deps: T6.1, T6.2. Done when: endpoint returns the user's purchase suggestions.
+- [ ] **T6.4** Add a dedicated **Suggested Purchases** page/section in the client. Deps: T6.3. Done when: the page lists suggestions with series/why.
+- [ ] **T6.5** Optional: add outbound search links (Goodreads/Audible search URL) per suggestion. Deps: T6.4. Done when: each suggestion links out (no account integration).
 
 ## Epic 7 — Large-library searchability (1000+ books)
 
-- [ ] Audit current search (`server/controllers/SearchController.js`, library search queries, nunicode FTS) for performance + relevance at 1000+ items.
-- [ ] Extend search to cover book-processor custom fields (e.g. `asin`, `narrator`, `series`) and add structured filters/sorts useful at scale.
-- [ ] Client: improve the search/filter UX for large libraries (faster, more filter facets).
+- [ ] **T7.1** Research-only: profile current search (`server/controllers/SearchController.js`, library search queries, nunicode FTS) at 1000+ items; write findings + bottlenecks to `docs/search-audit.md`. Deps: none. Done when: doc lists current behavior + concrete improvement targets.
+- [ ] **T7.2** Extend search to match book-processor custom fields (`asin`, `narrator`, `series`). Deps: T7.1, T3.5. Done when: searching those fields returns matches.
+- [ ] **T7.3** Add structured filters/sorts useful at scale (backend). Deps: T7.1. Done when: new filter/sort params work via API.
+- [ ] **T7.4** Improve the client search/filter UX for large libraries. Deps: T7.3. Done when: filters are usable + responsive on a large library.
 
-## Epic 8 — Housekeeping / quality (low-level)
+## Epic 8 — Housekeeping / quality
 
-- [ ] Add `scripts/README.md` + `requirements.txt` for the Python helpers (mutagen, etc.).
-- [ ] Relocate/remove the one-off `scripts/updated_audiobook_metadata.json` sample.
-- [ ] Unit tests for the disable-flag behavior (Match All blocked, cover skipped, Quick Match still works) and for the deterministic suggestion scorer.
-- [ ] Harden `rebuild.sh` / `scripts/update-to-latest-release.sh` with error handling.
-- [ ] Startup log summary reflecting the AI + metadata-updater flags.
+- [ ] **T8.1** Add `scripts/README.md` (what each helper does + usage) and `scripts/requirements.txt` (mutagen, etc.). Deps: none. Done when: both exist and the requirements install.
+- [ ] **T8.2** Relocate or remove the one-off `scripts/updated_audiobook_metadata.json` sample. Deps: none. Done when: it's gone from `scripts/` (moved to a samples dir or deleted) and nothing references it.
+- [ ] **T8.3** Add unit tests for disable-flag behavior (Match All blocked, cover search skipped, Quick Match still works). Deps: T1.2. Done when: tests pass in the existing test runner.
+- [ ] **T8.4** Add unit tests for the suggestion scorer. Deps: T5.1. Done when: tests cover positive/negative/half-abandoned cases and pass.
+- [ ] **T8.5** Harden `rebuild.sh` and `scripts/update-to-latest-release.sh` (set -euo pipefail, error checks). Deps: none. Done when: both fail fast on error and still run the happy path.
+- [ ] **T8.6** Add a startup log summary reflecting the AI + metadata-updater flags. Deps: T1.7, T4.2. Done when: server boot logs a one-line summary of the active flags.
