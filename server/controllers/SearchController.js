@@ -35,6 +35,15 @@ const providerMap = {
  * @typedef {Request & RequestUserObject} RequestWithUser
  */
 
+/**
+ * NOTE on DISABLE_BUILTIN_METADATA_UPDATER:
+ * The endpoints in this controller are intentionally NOT gated by the builtin
+ * metadata updater flag (see server/utils/metadataUpdaterConfig.js). They are all
+ * user-initiated searches invoked explicitly from the UI (the match/cover/chapter
+ * pickers) and never run automatically during library scans. The flag is meant to
+ * block *automatic* metadata fetching/overwriting only, while leaving manual lookups
+ * available — consistent with manual Quick Match still working. See CUSTOM_METADATA_UPDATER.md.
+ */
 class SearchController {
   constructor() {}
 
@@ -93,6 +102,7 @@ class SearchController {
       // Fetch library item
       const libraryItem = id ? await SearchController.fetchLibraryItem(id) : null
 
+      // User-initiated search — intentionally not gated by DISABLE_BUILTIN_METADATA_UPDATER (see class note)
       const results = await BookFinder.search(libraryItem, provider, title, author)
       res.json(results)
     } catch (error) {
@@ -119,6 +129,7 @@ class SearchController {
       const provider = getQueryParamAsString(query, 'provider', 'google')
 
       let results = null
+      // User-initiated cover search — intentionally not gated by DISABLE_BUILTIN_METADATA_UPDATER (see class note)
       if (podcast) results = await PodcastFinder.findCovers(title)
       else results = await BookFinder.findCovers(provider, title, author)
       res.json({ results })
@@ -191,6 +202,7 @@ class SearchController {
 
       if (!isValidASIN(asin.toUpperCase())) throw new ValidationError('asin', 'is invalid')
 
+      // User-initiated chapter lookup — intentionally not gated by DISABLE_BUILTIN_METADATA_UPDATER (see class note)
       const chapterData = await BookFinder.findChapters(asin, region)
       if (!chapterData) {
         return res.json({ error: 'Chapters not found', stringKey: 'MessageChaptersNotFound' })

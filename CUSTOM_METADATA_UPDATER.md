@@ -66,6 +66,15 @@ When enabled:
 - Manual Quick Match from the UI **still works** (you can use it if needed until you build your own)
 - Your external book-processor metadata will not be overwritten by automatic processes
 
+### Manual vs automatic: what stays enabled
+
+The flag only blocks **automatic** metadata fetching/overwriting (scan-time). **User-initiated**
+lookups remain available so you can still search manually when you choose to:
+- The `GET /api/search/books`, `/api/search/covers`, and `/api/search/chapters` endpoints
+  (`server/controllers/SearchController.js`) are explicit UI actions and are intentionally **not**
+  gated by the flag.
+- Manual Quick Match (`Scanner.quickMatchLibraryItem`) likewise stays enabled.
+
 ## How to work on this branch
 
 ```bash
