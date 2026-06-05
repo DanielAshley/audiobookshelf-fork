@@ -8,6 +8,7 @@ const parseEbookMetadata = require('../utils/parsers/parseEbookMetadata')
 const globals = require('../utils/globals')
 const { readTextFile, filePathToPOSIX, getFileTimestampsWithIno } = require('../utils/fileUtils')
 const htmlSanitizer = require('../utils/htmlSanitizer')
+const { isBuiltinMetadataUpdaterDisabled } = require('../utils/metadataUpdaterConfig')
 
 const AudioFileScanner = require('./AudioFileScanner')
 const Database = require('../Database')
@@ -978,7 +979,7 @@ class BookScanner {
    * @returns {Promise<string>} path to downloaded cover or null if no cover found
    */
   async searchForCover(libraryItemId, libraryItemPath, title, author, libraryScan) {
-    if (process.env.DISABLE_BUILTIN_METADATA_UPDATER === 'true') {
+    if (isBuiltinMetadataUpdaterDisabled()) {
       libraryScan.addLog(LogLevel.DEBUG, `Skipping cover search for "${title}" (DISABLE_BUILTIN_METADATA_UPDATER=true)`)
       return null
     }

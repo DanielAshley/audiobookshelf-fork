@@ -12,10 +12,7 @@ const LibraryScan = require('./LibraryScan')
 const LibraryScanner = require('./LibraryScanner')
 const CoverManager = require('../managers/CoverManager')
 const TaskManager = require('../managers/TaskManager')
-
-function isBuiltinMetadataUpdaterDisabled() {
-  return process.env.DISABLE_BUILTIN_METADATA_UPDATER === 'true'
-}
+const { isBuiltinMetadataUpdaterDisabled } = require('../utils/metadataUpdaterConfig')
 
 /**
  * @typedef QuickMatchOptions
