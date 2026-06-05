@@ -13,6 +13,10 @@ const LibraryScanner = require('./LibraryScanner')
 const CoverManager = require('../managers/CoverManager')
 const TaskManager = require('../managers/TaskManager')
 
+function isBuiltinMetadataUpdaterDisabled() {
+  return process.env.DISABLE_BUILTIN_METADATA_UPDATER === 'true'
+}
+
 /**
  * @typedef QuickMatchOptions
  * @property {string} [provider]
@@ -35,10 +39,8 @@ class Scanner {
    * @returns {Promise<{updated: boolean, libraryItem: Object}>}
    */
   async quickMatchLibraryItem(apiRouterCtx, libraryItem, options = {}) {
-    if (process.env.DISABLE_BUILTIN_METADATA_UPDATER === 'true') {
-      Logger.info('[Scanner] Builtin metadata updater is disabled (DISABLE_BUILTIN_METADATA_UPDATER=true)')
-      return { warning: 'Builtin metadata updater is disabled' }
-    }
+    // Note: We intentionally do NOT block here so that manual Quick Match from the UI still works.
+    // Bulk/automated paths are blocked elsewhere.
 
     const provider = options.provider || 'google'
     const searchTitle = options.title || libraryItem.media.title
@@ -475,7 +477,7 @@ class Scanner {
    * @param {import('../models/Library')} library
    */
   async matchLibraryItems(apiRouterCtx, library) {
-    if (process.env.DISABLE_BUILTIN_METADATA_UPDATER === 'true') {
+    if (isBuiltinMetadataUpdaterDisabled()) {
       Logger.info('[Scanner] Builtin metadata updater is disabled (DISABLE_BUILTIN_METADATA_UPDATER=true) - skipping Match All')
       return
     }

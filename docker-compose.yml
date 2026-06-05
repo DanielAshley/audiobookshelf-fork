@@ -31,7 +31,7 @@ services:
     volumes:
       # === Library Media ===
       # Change the left side (host paths) to match your actual media locations
-      - ./audiobooks:/audiobooks
+      - /mnt/hdd3/test/website/audiobooks:/audiobooks
       - ./podcasts:/podcasts
 
       # === Application Data (IMPORTANT) ===
@@ -43,7 +43,7 @@ services:
 
     environment:
       # Timezone (change to your local timezone)
-      - TZ=Etc/UTC
+      - TZ=America/New_York
 
       # === Custom Metadata Control (for this fork) ===
       # Set to "true" to disable automatic/bulk metadata updating.
@@ -52,14 +52,14 @@ services:
       #
       # This is the recommended setting when managing metadata externally
       # via your book-processor tool.
-      # - DISABLE_BUILTIN_METADATA_UPDATER=true
+      - DISABLE_BUILTIN_METADATA_UPDATER=true
 
       # Optional: Set log level (debug, info, warn, error)
       # - LOG_LEVEL=info
 
     # Uncomment the following if you want to run the container as your host user
     # (helps with file permissions on Linux)
-    # user: "${UID:-1000}:${GID:-1000}"
+    user: "1001:1001"
 
     # Healthcheck (optional but recommended)
     healthcheck:
