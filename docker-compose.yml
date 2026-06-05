@@ -1,27 +1,77 @@
-### EXAMPLE DOCKER COMPOSE ###
+# Docker Compose for Audiobookshelf - Custom Build
+#
+# This compose file is configured to BUILD the image from source
+# instead of pulling a pre-built official image.
+#
+# This is intended for development / custom forks (e.g. custom-metadata-updater branch).
+#
+# Usage:
+#   docker compose build          # Build the image
+#   docker compose up -d          # Start the container
+#   docker compose logs -f        # View logs
+
 services:
   audiobookshelf:
-    image: ghcr.io/advplyr/audiobookshelf:latest
-    # ABS runs on port 13378 by default. If you want to change
-    # the port, only change the external port, not the internal port
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # You can pass build args here if needed in the future
+      # args:
+      #   - BUILD_VERSION=custom
+
+    # Tag the resulting image clearly for your custom version
+    image: audiobookshelf:custom-metadata-updater
+
+    container_name: audiobookshelf
+
+    # Map host port 13378 to container port 80 (ABS default internal port)
     ports:
-      - 13378:80
+      - "13378:80"
+
     volumes:
-      # These volumes are needed to keep your library persistent
-      # and allow media to be accessed by the ABS server.
-      # The path to the left of the colon is the path on your computer,
-      # and the path to the right of the colon is where the data is
-      # available to ABS in Docker.
-      # You can change these media directories or add as many as you want
-      - ./audiobooks:/audiobooks
+      # === Library Media ===
+      # Change the left side (host paths) to match your actual media locations
+      - /mnt/hdd3/test/website/audiobooks:/audiobooks
       - ./podcasts:/podcasts
-      # The metadata directory can be stored anywhere on your computer
-      - ./metadata:/metadata
-      # The config directory needs to be on the same physical machine
-      # you are running ABS on
+
+      # === Application Data (IMPORTANT) ===
+      # These must be on persistent storage
       - ./config:/config
+      - ./metadata:/metadata
+
     restart: unless-stopped
-    # You can use the following user directive to run the ABS
-    # docker container as a specific user. You will need to change
-    # the UID and GID to the correct values for your user.
-    # user: 1000:1000
+
+    environment:
+      # Timezone (change to your local timezone)
+      - TZ=America/New_York
+
+      # === Custom Metadata Control (for this fork) ===
+      # Set to "true" to disable automatic/bulk metadata updating.
+      # - "Match All" and automatic cover/metadata fetching during library scans are blocked.
+      # - Manual Quick Match from the UI **still works** (so you can use it sparingly if needed).
+      #
+      # This is the recommended setting when managing metadata externally
+      # via your book-processor tool.
+      - DISABLE_BUILTIN_METADATA_UPDATER=true
+
+      # Optional: Set log level (debug, info, warn, error)
+      # - LOG_LEVEL=info
+
+    # Uncomment the following if you want to run the container as your host user
+    # (helps with file permissions on Linux)
+    user: "1001:1001"
+
+    # Healthcheck (optional but recommended)
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+    # Resource limits (adjust based on your hardware)
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '2'
+    #       memory: 2G

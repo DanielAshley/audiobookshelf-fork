@@ -978,6 +978,11 @@ class BookScanner {
    * @returns {Promise<string>} path to downloaded cover or null if no cover found
    */
   async searchForCover(libraryItemId, libraryItemPath, title, author, libraryScan) {
+    if (process.env.DISABLE_BUILTIN_METADATA_UPDATER === 'true') {
+      libraryScan.addLog(LogLevel.DEBUG, `Skipping cover search for "${title}" (DISABLE_BUILTIN_METADATA_UPDATER=true)`)
+      return null
+    }
+
     const options = {
       titleDistance: 2,
       authorDistance: 2
