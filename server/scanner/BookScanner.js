@@ -215,9 +215,24 @@ class BookScanner {
     let seriesUpdated = false
     const bookSeriesRemoved = []
 
+    // When the builtin metadata updater is disabled, preserve already-populated curated
+    // fields on rescan (fill-blanks-only) so external (book-processor) / UI-edited metadata
+    // is not overwritten. New/empty fields are still populated. Covers are handled separately (Epic 2).
+    const preserveCuratedMetadata = isBuiltinMetadataUpdaterDisabled()
+    const mediaFieldHasValue = (key) => {
+      const val = media[key]
+      if (Array.isArray(val)) return val.length > 0
+      return val !== undefined && val !== null && val !== ''
+    }
+
     for (const key in bookMetadata) {
       // Ignore unset metadata and empty arrays
       if (bookMetadata[key] === undefined || (Array.isArray(bookMetadata[key]) && !bookMetadata[key].length)) continue
+
+      // Preserve existing curated values when the builtin updater is disabled (cover handled below as before)
+      if (preserveCuratedMetadata && key !== 'coverPath' && mediaFieldHasValue(key)) {
+        continue
+      }
 
       if (key === 'authors') {
         // Check for authors added
