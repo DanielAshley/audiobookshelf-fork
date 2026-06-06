@@ -29,7 +29,7 @@ this server must surface that data and **never overwrite it**.
 - [x] **T1.6** Add `disableBuiltinMetadataUpdater` boolean to `server/objects/settings/ServerSettings.js` (default false) with (de)serialization. Deps: none. Done when: setting persists across restart and appears in the settings API payload.
 - [x] **T1.7** Make `isBuiltinMetadataUpdaterDisabled()` return true if EITHER the env var OR the new server setting is set (env wins as override). Deps: T1.1, T1.6. Done when: toggling either source flips behavior.
 - [x] **T1.8** Add a UI toggle for the setting in the client settings page (find under `client/pages/config/`). Deps: T1.6. Done when: toggle reads/writes the setting and reflects current state.
-- [ ] **T1.9** Update the `CUSTOM_METADATA_UPDATER.md` checklist to reflect what's now done. Deps: T1.1–T1.8. Done when: checklist boxes match reality.
+- [~] **T1.9** Update the `CUSTOM_METADATA_UPDATER.md` checklist to reflect what's now done. Deps: T1.1–T1.8. Done when: checklist boxes match reality.
 
 ## Epic 2 — Prefer embedded / sidecar covers
 
