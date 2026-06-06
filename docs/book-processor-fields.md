@@ -232,3 +232,65 @@ There are no fields that require a new DB column or the custom-metadata-provider
 - `server/utils/prober.js` — add `file_tag_narrator: tryGrabTags(format, 'narrator')`
 - `server/objects/metadata/AudioMetaTags.js` — add `tagNarrator` property
 - `server/scanner/AudioFileScanner.js` — add `{ tag: 'tagNarrator', key: 'narrators' }` to `MetadataMapArray` (alongside `tagComposer` so books using ©wrt still work)
+
+---
+
+## T3.4 — Scanner ingestion verification
+
+Full trace of both ingestion paths for each book-processor field.
+
+### Path A: Audio meta tags (embedded in .m4b)
+
+Pipeline: `ffprobe` → `prober.js` `file_tag_*` → `AudioMetaTags.js` `tag*` → `AudioFileScanner.setBookMetadataFromAudioMetaTags()` → `bookMetadata`
+
+| book-processor field | MP4 atom | prober key | AudioMetaTags prop | ABS MetadataMapArray tag | Result |
+|---|---|---|---|---|---|
+| `title` | `©nam` | `file_tag_album` | `tagAlbum` | `tagAlbum` (altTag: `tagTitle`) | ✅ Ingested |
+| `author` | `©ART` | `file_tag_artist` | `tagArtist` | `tagArtist` (altTag: `tagAlbumArtist`) | ✅ Ingested |
+| `series` | `soal` | `file_tag_series` | `tagSeries` | `tagSeries` (altTag: `tagGrouping`) | ✅ Ingested |
+| `series_num` | `----:…:SERIES-PART` | `file_tag_seriespart` | `tagSeriesPart` | (read alongside `tagSeries` in series branch) | ✅ Ingested |
+| `year` | `©day` | `file_tag_date` | `tagDate` | `tagDate` → `publishedYear` | ✅ Ingested |
+| `publisher` | `©pub` / freeform | `file_tag_publisher` | `tagPublisher` | `tagPublisher` | ✅ Ingested |
+| `description` | `desc` | `file_tag_description` | `tagDescription` | `tagDescription` (altTag: `tagComment`) | ✅ Ingested |
+| `asin` | `----:…:ASIN` | `file_tag_asin` | `tagASIN` | `tagASIN` | ✅ Ingested |
+| `isbn` | `----:…:ISBN` | `file_tag_isbn` | `tagIsbn` | `tagIsbn` | ✅ Ingested |
+| `language` | `----:…:LANGUAGE` | `file_tag_language` | `tagLanguage` | `tagLanguage` | ✅ Ingested |
+| `narrator` | `----:…:NARRATOR` | ❌ **not in prober.js** | ❌ **no tagNarrator** | `tagComposer` (©wrt, which BP doesn't write) | ❌ **NOT ingested** |
+| `covr` | `covr` | n/a (ffprobe flag) | `embeddedCoverArt` | `CoverManager.saveEmbeddedCoverArt` | ✅ Ingested (Epic 2) |
+
+**Confirmed gap: narrator only.** `file_tag_narrator: tryGrabTags(format, 'narrator')` is absent from `prober.js`.
+
+### Path B: metadata.json sidecar (absMetadata source)
+
+Pipeline: `AbsMetadataFileScanner.scanBookMetadataFile()` → `abmetadataGenerator.parseJson()` → `bookMetadata[key] = abMetadata[key]`
+
+`parseJson` passes the raw JSON through with minimal transformation:
+- `series` array: each element passed through `parseSeriesString.parse()` which expects `"Name #N"` format
+- `narrators` array: deduped and returned as-is ✅
+- `authors` array: deduped ✅
+- All other scalar keys: passed through unchanged
+
+| metadata.json key | book-processor writes | ABS reads it as | Result |
+|---|---|---|---|
+| `title` | string | `bookMetadata.title` | ✅ |
+| `authors` | array `[author]` | `bookMetadata.authors` | ✅ |
+| `series` | **plain string** (e.g. `"The Kingkiller Chronicle"`) | parsed by `parseSeriesString.parse()` expecting `"Name #N"` | ⚠️ Series name only — no sequence number (see below) |
+| `series_num` | **separate key** (e.g. `"1"`) | ❌ **not read** — `abmetadataGenerator` has no handling for `series_num` | ❌ **GAP 3 confirmed** |
+| `publishedYear` | string | `bookMetadata.publishedYear` | ✅ |
+| `year` | string (duplicate) | `bookMetadata.year` (set but Book model uses `publishedYear`) | ⚠️ Harmless — `publishedYear` wins via precedence |
+| `publisher` | string | `bookMetadata.publisher` | ✅ |
+| `description` | string | `bookMetadata.description` | ✅ |
+| `narrator` | string | ❌ **not read** — `abmetadataGenerator` only handles `narrators` (array), not `narrator` (string) | ❌ **GAP 3b** |
+| `narrators` | not written by BP | `bookMetadata.narrators` | n/a |
+| `asin` | string | `bookMetadata.asin` | ✅ |
+| `isbn` | string | `bookMetadata.isbn` | ✅ |
+| `language` | string | `bookMetadata.language` | ✅ |
+| `genres` | array | `bookMetadata.genres` | ✅ |
+
+### Confirmed gaps requiring T3.5 fixes
+
+| Gap | Affected path | Fix |
+|---|---|---|
+| **Gap 1 — narrator tag** | Path A (embedded tag) | Add `file_tag_narrator` to `prober.js`; add `tagNarrator` to `AudioMetaTags.js`; add `{ tag: 'tagNarrator', key: 'narrators' }` entry before `tagComposer` in `AudioFileScanner.js` MetadataMapArray |
+| **Gap 3a — series_num in metadata.json** | Path B (sidecar JSON) | In `abmetadataGenerator.parseJson`, when `series` is a plain string AND `series_num` exists as a separate key, combine them into `[{ name: series, sequence: series_num }]` before passing to `parseSeriesString` |
+| **Gap 3b — narrator string in metadata.json** | Path B (sidecar JSON) | In `abmetadataGenerator.parseJson`, if `narrator` (string) is present and `narrators` (array) is absent, convert: `narrators = [narrator]` |
