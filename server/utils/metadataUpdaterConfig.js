@@ -6,13 +6,23 @@
  * book-processor pipeline. This helper is the single source of truth for whether
  * those automatic paths should be disabled.
  *
- * Currently driven by the DISABLE_BUILTIN_METADATA_UPDATER env var. A server
- * setting override is planned (see TODO.md T1.6/T1.7).
+ * Disabled when EITHER:
+ *   - The DISABLE_BUILTIN_METADATA_UPDATER env var is set to 'true' (takes precedence), OR
+ *   - The disableBuiltinMetadataUpdater server setting is true (toggled via the UI/API).
  *
  * @returns {boolean} true if the builtin metadata updater should be disabled
  */
 function isBuiltinMetadataUpdaterDisabled() {
-  return process.env.DISABLE_BUILTIN_METADATA_UPDATER === 'true'
+  // Env var takes precedence (allows override without touching the DB)
+  if (process.env.DISABLE_BUILTIN_METADATA_UPDATER === 'true') return true
+
+  // Fall back to the server setting (requires Database to be initialized)
+  try {
+    const Database = require('../Database')
+    return !!Database.serverSettings?.disableBuiltinMetadataUpdater
+  } catch {
+    return false
+  }
 }
 
 module.exports = {
