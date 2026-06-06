@@ -48,7 +48,7 @@ this server must surface that data and **never overwrite it**.
   > note: No new columns needed. Every book-processor field maps to a native Book model column. Only real action: fix narrator ingestion in prober.js + AudioMetaTags.js + AudioFileScanner.js (T3.5). Full rationale in docs/book-processor-fields.md § T3.3.
 - [x] **T3.4** Research-only: verify which embedded tags the scanner currently ingests (`server/scanner/BookScanner.js`, parsers in `server/utils/parsers/`). Note gaps in the doc. Deps: T3.1. Done when: ingest gaps listed.
   > note: 3 gaps confirmed. Gap 1: narrator freeform tag (----:…:NARRATOR) not in prober.js — no file_tag_narrator. Gap 3a: metadata.json series_num separate key not handled by abmetadataGenerator (only reads series string + parseSeriesString). Gap 3b: metadata.json narrator string key not converted to narrators array. All fix specs in docs/book-processor-fields.md § T3.4. T3.5 implements all three.
-- [ ] **T3.5** Implement ingestion for any missing book-processor tags identified in T3.4 (store per T3.3). Deps: T3.3, T3.4. Done when: a scanned book exposes the previously-missing fields via API.
+- [~] **T3.5** Implement ingestion for any missing book-processor tags identified in T3.4 (store per T3.3). Deps: T3.3, T3.4. Done when: a scanned book exposes the previously-missing fields via API.
 - [ ] **T3.6** Redesign the item detail view core layout (confirm path under `client/pages/item/`) to prominently show the populated book-processor fields. Deps: T3.2. Done when: detail page emphasizes real fields, de-emphasizes empty ones.
 - [ ] **T3.7** Surface the gap/custom fields (e.g. `asin`, `narrator`) in the detail view. Deps: T3.5, T3.6. Done when: custom fields render when present.
 
