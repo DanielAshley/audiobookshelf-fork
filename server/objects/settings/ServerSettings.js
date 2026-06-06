@@ -17,6 +17,10 @@ class ServerSettings {
     this.scannerCoverProvider = 'google'
     this.scannerPreferMatchedMetadata = false
     this.scannerDisableWatcher = false
+    // When true, automatic metadata/cover fetching during scans is disabled (fill-blanks-only on rescan).
+    // Manual lookups (Quick Match, search endpoints, cover picker) remain available.
+    // Can also be enabled via the DISABLE_BUILTIN_METADATA_UPDATER env var (see T1.7).
+    this.disableBuiltinMetadataUpdater = false
 
     // Metadata - choose to store inside users library item folder
     this.storeCoverWithItem = false
@@ -96,6 +100,7 @@ class ServerSettings {
     this.scannerParseSubtitle = settings.scannerParseSubtitle
     this.scannerPreferMatchedMetadata = !!settings.scannerPreferMatchedMetadata
     this.scannerDisableWatcher = !!settings.scannerDisableWatcher
+    this.disableBuiltinMetadataUpdater = !!settings.disableBuiltinMetadataUpdater
 
     this.storeCoverWithItem = !!settings.storeCoverWithItem
     this.storeMetadataWithItem = !!settings.storeMetadataWithItem
@@ -213,6 +218,7 @@ class ServerSettings {
       scannerParseSubtitle: this.scannerParseSubtitle,
       scannerPreferMatchedMetadata: this.scannerPreferMatchedMetadata,
       scannerDisableWatcher: this.scannerDisableWatcher,
+      disableBuiltinMetadataUpdater: this.disableBuiltinMetadataUpdater,
       storeCoverWithItem: this.storeCoverWithItem,
       storeMetadataWithItem: this.storeMetadataWithItem,
       metadataFileFormat: this.metadataFileFormat,
