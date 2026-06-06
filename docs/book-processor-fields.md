@@ -123,3 +123,88 @@ Source: `audiobook_pipeline/metadata_apply.py:29` (`build_names`)
 
 ABS uses folder structure as fallback metadata source — the path encodes `author`, `title`,
 `year`, `series`, and `series_num` in a form ABS can parse via `folderStructure` metadata source.
+
+---
+
+## T3.2 — Mapping to ABS Book model fields
+
+ABS Book model columns: `server/models/Book.js:144`
+ABS tag ingestion pipeline: `prober.js` → `AudioMetaTags.js` → `AudioFileScanner.setBookMetadataFromAudioMetaTags()`
+
+### Full field mapping
+
+| book-processor field | MP4 tag written | ABS prober key | ABS metaTag | ABS Book field | Status |
+|---|---|---|---|---|---|
+| `title` | `©nam` | `file_tag_album` / `file_tag_title` | `tagAlbum` / `tagTitle` | `title` | ✅ Ingested |
+| `author` | `©ART` | `file_tag_artist` | `tagArtist` | `authors[]` | ✅ Ingested |
+| `series` | `soal` | `file_tag_series` (reads `series`, `show`, `mvnm`) | `tagSeries` | `series[]` | ✅ Ingested |
+| `series_num` | `----:com.apple.iTunes:SERIES-PART` | `file_tag_seriespart` (reads `series-part`, `episode_id`, `mvin`, `part`) | `tagSeriesPart` | `series[].sequence` | ✅ Ingested |
+| `year` | `©day` | `file_tag_date` | `tagDate` | `publishedYear` | ✅ Ingested |
+| `publisher` | `©pub` / `----:com.apple.iTunes:PUBLISHER` | `file_tag_publisher` (reads `publisher`, `tpub`) | `tagPublisher` | `publisher` | ⚠️ Partial — `©pub` ingested; freeform PUBLISHER fallback **not** in prober (see gap 1) |
+| `description` | `desc` | `file_tag_description` (reads `description`, `desc`) | `tagDescription` | `description` | ✅ Ingested |
+| `isbn` | `----:com.apple.iTunes:ISBN` | `file_tag_isbn` (reads `isbn`) | `tagIsbn` | `isbn` | ✅ Ingested (ffprobe flattens freeform key to `isbn`) |
+| `asin` | `----:com.apple.iTunes:ASIN` | `file_tag_asin` (reads `asin`, `audible_asin`) | `tagASIN` | `asin` | ✅ Ingested (ffprobe flattens freeform key to `asin`) |
+| `language` | `----:com.apple.iTunes:LANGUAGE` | `file_tag_language` (reads `language`, `lang`) | `tagLanguage` | `language` | ✅ Ingested (ffprobe flattens freeform key to `language`) |
+| `narrator` | `----:com.apple.iTunes:NARRATOR` | **not in prober.js** | **none** | `narrators[]` | ❌ **GAP 1 — narrator not ingested** (see below) |
+| `covr` | `covr` | Handled by `CoverManager.saveEmbeddedCoverArt` | n/a | `coverPath` | ✅ Ingested (Epic 2) |
+
+### metadata.json fields → ABS
+
+`metadata.json` is read by `AbsMetadataFileScanner.scanBookMetadataFile()` when placed
+in the book folder or `/metadata/items/<id>/`. The JSON keys map to `bookMetadata` directly.
+
+| metadata.json key | ABS Book field | Status |
+|---|---|---|
+| `title` | `title` | ✅ |
+| `author` → written as `authors: [author]` | `authors[]` | ✅ |
+| `series` | `series[].name` | ✅ |
+| `series_number` / `series_num` | `series[].sequence` | ⚠️ Key mismatch — ABS expects `series` as array of `{name, sequence}` objects; see `abmetadataGenerator.parseJson` |
+| `publishedYear` / `year` | `publishedYear` | ✅ (both keys written; ABS uses `publishedYear`) |
+| `publisher` | `publisher` | ✅ |
+| `description` | `description` | ✅ |
+| `narrator` | `narrators[]` | ⚠️ ABS parses via `abmetadataGenerator` — needs verification in T3.4 |
+| `asin` | `asin` | ✅ |
+| `isbn` | `isbn` | ✅ |
+| `language` | `language` | ✅ |
+| `genres` | `genres[]` | ✅ |
+| `audiobookshelf_id` | n/a (external reference) | ℹ️ Not an ABS field; used by book-processor to track the ABS item |
+| `confidence` / `source` / `match_status` / `path` | none | ℹ️ Pipeline-internal; no ABS slot |
+
+---
+
+## Gap list (input for T3.3)
+
+### Gap 1 — Narrator freeform tag not probed ❌ (highest priority)
+
+book-processor writes narrator to `----:com.apple.iTunes:NARRATOR`.
+ffprobe flattens this to the key `narrator` in the format tags — but `prober.js` has
+**no `file_tag_narrator`** entry and `AudioMetaTags.js` has no `tagNarrator`.
+
+ABS reads narrators from `tagComposer` (`©wrt` / `composer`) instead. Since book-processor
+does **not** write `©wrt`, narrators from book-processor books will be **blank** on scan.
+
+**Fix for T3.4/T3.5:** add `file_tag_narrator: tryGrabTags(format, 'narrator')` to `prober.js`
+and `this.tagNarrator = payload.file_tag_narrator || null` to `AudioMetaTags.js`, then add
+`{ tag: 'tagNarrator', key: 'narrators' }` to the `MetadataMapArray` in `AudioFileScanner.js`
+(alongside or replacing the `tagComposer` mapping).
+
+### Gap 2 — Publisher freeform fallback ⚠️ (low priority)
+
+When `©pub` atom is absent, book-processor falls back to `----:com.apple.iTunes:PUBLISHER`.
+ffprobe flattens this to `publisher` — and `prober.js` already reads `publisher` via
+`tryGrabTags(format, 'publisher', 'tpub', 'tpb')` — so this **is** actually ingested.
+Marking as resolved: no action needed.
+
+### Gap 3 — series_number key in metadata.json ⚠️ (low priority)
+
+book-processor writes both `series_number` and `series_num` to metadata.json but ABS
+`abmetadataGenerator.parseJson` expects series as `[{name, sequence}]` objects.
+The `series` key is parsed via `parseSeriesString` which handles `"Name #N"` format.
+Needs verification in T3.4 that book-processor's separate `series`/`series_number` keys
+are merged into the right shape.
+
+### Gap 4 — Pipeline-internal fields (no ABS slot, informational)
+
+`confidence`, `source`, `match_status`, `audiobookshelf_id`, `cover_url` have no ABS
+Book model column. These don't need to be displayed in ABS — they're pipeline bookkeeping.
+If `audiobookshelf_id` is needed for round-tripping, it can be stored as a custom metadata field.
