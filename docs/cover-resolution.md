@@ -52,34 +52,26 @@ it's only updated if the existing path is gone or the field is empty.
 
 ---
 
-## Implications for T2.2 and T2.3
+## Implemented cover precedence (flag on vs flag off)
 
-### T2.2 — Prefer embedded cover on new scan
+### Flag OFF (default behaviour — unchanged)
 
-Currently, the sidecar-image step (Step 1) runs **before** the embedded-art extraction step (Step 2).
-So a sidecar image always beats an embedded cover, even if the embedded cover is the canonical one
-produced by book-processor.
+New scan:   sidecar image → embedded audio art → embedded ebook art → online search
+Rescan:     only fills blank coverPath; replaces if existing file is gone
 
-**What needs to change:** reorder so embedded cover extraction happens first (or runs unconditionally
-when the disable flag is on), then fall back to sidecar, then online search.
+### Flag ON (DISABLE_BUILTIN_METADATA_UPDATER / server setting)
 
-Alternatively: on new scan, if the flag is on, always prefer the embedded cover; if none, use sidecar.
+New scan:   **embedded audio art first** (T2.2, `force=true`) → sidecar → embedded ebook → no online search
+Rescan:     fills blank coverPath as before; **also updates to a newly-added sidecar** `cover.*` if one
+            differs from the current path (T2.3, `BookScanner.js:181`); online search remains blocked (T1.1)
 
-### T2.3 — Sidecar `.jpg`/`.png` in the book folder
+**Rationale:** book-processor embeds the canonical cover into the audio file. On a new scan that takes
+priority. On a rescan, the embedded cover has already been extracted to disk and `media.coverPath` points
+to it — a newly-dropped `cover.jpg` alongside the book should supersede it (book-processor may have
+updated the cover), so the sidecar wins on rescan.
 
-The sidecar logic already works (Step 1 above) — `imageLibraryFiles` is populated from any image file
-in the book folder. The current preference for `cover.*` filename is correct.
+### T2.4 — online fetch blocked
 
-**What needs to change:** on rescan (existing item), the sidecar is only applied when `media.coverPath`
-is null. If the flag is on we may want to also pick up a *newly added* sidecar image even when a
-(potentially stale) cover already exists. Needs a decision on replacement policy.
-
-### T2.4 — Never replace embedded/sidecar cover on refresh when flag is on
-
-The existing rescan guard (`media.coverPath` only replaced if the original is gone or field is empty)
-already provides partial protection. T2.4 needs to add an explicit check: when the flag is on, do not
-replace a cover that came from a local source (embedded or sidecar) even if a remote URL is available.
-
-The cleanest implementation is a check in `searchForCover` (already blocked) and in the
-`downloadCoverFromUrlNew` call path — but since `searchForCover` is already gated, T2.4 mainly
-means documenting and testing the existing behaviour.
+`searchForCover` is already gated by `isBuiltinMetadataUpdaterDisabled()` (T1.1/T2.2). No further
+changes needed. `downloadCoverFromUrlNew` is only called from `searchForCover` during scans, so it is
+also effectively blocked. T2.4 is satisfied by existing behaviour.

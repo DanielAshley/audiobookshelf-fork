@@ -175,6 +175,19 @@ class BookScanner {
       hasMediaChanges = true
     }
 
+    // When the builtin metadata updater is disabled, also pick up a newly added sidecar cover
+    // even when a cover is already set — book-processor may have dropped a cover.jpg alongside
+    // the book after the item was first scanned. Prefer cover.* naming; skip if already current.
+    if (isBuiltinMetadataUpdaterDisabled() && libraryItemData.imageLibraryFiles.length) {
+      const sidecarMatch = libraryItemData.imageLibraryFiles.find((iFile) => /\/cover\.[^.\/]*$/.test(iFile.metadata.path)) || libraryItemData.imageLibraryFiles[0]
+      if (sidecarMatch && sidecarMatch.metadata.path !== media.coverPath) {
+        libraryScan.addLog(LogLevel.DEBUG, `Updating book cover to sidecar image "${sidecarMatch.metadata.path}" for "${media.title}" (DISABLE_BUILTIN_METADATA_UPDATER)`)
+        media.coverPath = sidecarMatch.metadata.path
+        media.changed('coverPath', true)
+        hasMediaChanges = true
+      }
+    }
+
     // Check if ebook was removed
     if (media.ebookFile && (librarySettings.audiobooksOnly || libraryItemData.checkEbookFileRemoved(media.ebookFile))) {
       media.ebookFile = null
