@@ -221,7 +221,10 @@ class AudioFileScanner {
   setBookMetadataFromAudioMetaTags(bookTitle, audioFiles, bookMetadata, libraryScan) {
     const MetadataMapArray = [
       {
-        tag: 'tagComposer',
+        // Prefer the dedicated NARRATOR freeform tag written by book-processor;
+        // fall back to tagComposer (©wrt) used by other tools.
+        tag: 'tagNarrator',
+        altTag: 'tagComposer',
         key: 'narrators'
       },
       {

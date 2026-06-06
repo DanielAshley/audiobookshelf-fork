@@ -23,6 +23,7 @@ class AudioMetaTags {
     this.tagEncodedBy = null
     this.tagIsbn = null
     this.tagLanguage = null
+    this.tagNarrator = null
     this.tagASIN = null
     this.tagItunesId = null
     this.tagPodcastType = null
@@ -131,6 +132,7 @@ class AudioMetaTags {
     this.tagEncodedBy = metadata.tagEncodedBy || null
     this.tagIsbn = metadata.tagIsbn || null
     this.tagLanguage = metadata.tagLanguage || null
+    this.tagNarrator = metadata.tagNarrator || null
     this.tagASIN = metadata.tagASIN || null
     this.tagItunesId = metadata.tagItunesId || null
     this.tagPodcastType = metadata.tagPodcastType || null
@@ -172,6 +174,7 @@ class AudioMetaTags {
     this.tagEncodedBy = payload.file_tag_encodedby || null
     this.tagIsbn = payload.file_tag_isbn || null
     this.tagLanguage = payload.file_tag_language || null
+    this.tagNarrator = payload.file_tag_narrator || null
     this.tagASIN = payload.file_tag_asin || null
     this.tagItunesId = payload.file_tag_itunesid || null
     this.tagPodcastType = payload.file_tag_podcasttype || null

@@ -19,9 +19,20 @@ function parseJsonMetadataText(text) {
     }
     delete abmetadataData.metadata
 
-    if (abmetadataData.series?.length) {
+    // Gap 3b: book-processor writes narrator (string); ABS expects narrators (array).
+    if (abmetadataData.narrator && typeof abmetadataData.narrator === 'string' && !abmetadataData.narrators?.length) {
+      abmetadataData.narrators = [abmetadataData.narrator.trim()].filter(Boolean)
+    }
+
+    if (Array.isArray(abmetadataData.series) && abmetadataData.series.length) {
       abmetadataData.series = [...new Set(abmetadataData.series.map((t) => t?.trim()).filter((t) => t))]
       abmetadataData.series = abmetadataData.series.map((series) => parseSeriesString.parse(series))
+    } else if (typeof abmetadataData.series === 'string' && abmetadataData.series.trim()) {
+      // Gap 3a: book-processor writes series (plain string) + series_num (separate key).
+      // Combine into the {name, sequence} object format ABS expects.
+      const seriesName = abmetadataData.series.trim()
+      const seriesNum = abmetadataData.series_num?.toString().trim() || null
+      abmetadataData.series = [{ name: seriesName, sequence: seriesNum }]
     }
     // clean tags & remove dupes
     if (abmetadataData.tags?.length) {
