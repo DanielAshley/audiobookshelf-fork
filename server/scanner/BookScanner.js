@@ -554,8 +554,20 @@ class BookScanner {
       }
     }
 
-    // If cover was not found in folder then check embedded covers in audio files OR ebook file
     const libraryItemDir = libraryItemObj.isFile ? null : libraryItemObj.path
+
+    // When the builtin metadata updater is disabled, book-processor has already embedded the
+    // canonical cover into the audio file. Prefer that over any sidecar image by extracting it
+    // first (force=true so we overwrite a same-named sidecar that may exist at the dest path).
+    if (isBuiltinMetadataUpdaterDisabled()) {
+      const embeddedCoverPath = await CoverManager.saveEmbeddedCoverArt(scannedAudioFiles, libraryItemObj.id, libraryItemDir, true)
+      if (embeddedCoverPath) {
+        libraryScan.addLog(LogLevel.DEBUG, `Preferring embedded cover art over sidecar for "${bookObject.title}" (DISABLE_BUILTIN_METADATA_UPDATER)`)
+        bookObject.coverPath = embeddedCoverPath
+      }
+    }
+
+    // If cover was not found in folder (or via embedded-first above) then check embedded covers in audio files OR ebook file
     if (!bookObject.coverPath) {
       let extractedCoverPath = await CoverManager.saveEmbeddedCoverArt(scannedAudioFiles, libraryItemObj.id, libraryItemDir)
       if (extractedCoverPath) {

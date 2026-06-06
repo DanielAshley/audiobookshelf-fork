@@ -212,7 +212,7 @@ class CoverManager {
    * @param {string} [libraryItemPath] null for isFile library items
    * @returns {Promise<string>} returns cover path
    */
-  async saveEmbeddedCoverArt(audioFiles, libraryItemId, libraryItemPath) {
+  async saveEmbeddedCoverArt(audioFiles, libraryItemId, libraryItemPath, force = false) {
     let audioFileWithCover = audioFiles.find((af) => af.embeddedCoverArt)
     if (!audioFileWithCover) return null
 
@@ -228,7 +228,7 @@ class CoverManager {
     const coverFilePath = Path.join(coverDirPath, coverFilename)
 
     const coverAlreadyExists = await fs.pathExists(coverFilePath)
-    if (coverAlreadyExists) {
+    if (coverAlreadyExists && !force) {
       Logger.warn(`[CoverManager] Extract embedded cover art but cover already exists for "${coverFilePath}" - bail`)
       return null
     }
