@@ -1,92 +1,105 @@
 # Custom Metadata Updater Branch
 
-**Branch:** `custom-metadata-updater`
+**Branch:** `custom-metadata-updater` (merged into `main`; ongoing work on `todo`)
 
-**Goal:** Isolate all changes related to disabling / replacing the built-in metadata updater in Audiobookshelf.
+**Goal:** Make Audiobookshelf safe to use alongside the external **book-processor** pipeline —
+automatic metadata/cover fetching is disabled; manual lookups remain available.
 
 ## Why this branch exists
 
-The default Audiobookshelf metadata system (Quick Match, BookFinder, automatic metadata refresh during scans, etc.) can overwrite carefully curated metadata.
+The default Audiobookshelf metadata system (Quick Match, BookFinder, automatic metadata refresh
+during scans, etc.) can overwrite carefully curated metadata.
 
-I have developed a better metadata management system in the separate **book-processor** repository. This branch is for making Audiobookshelf safe to use alongside that external tool.
+Metadata and covers are produced upstream by the **book-processor** pipeline
+(`/mnt/hdd1/git/book-processor`). This fork prevents ABS from clobbering that data while still
+letting you perform manual lookups when needed.
 
-## Objectives on this branch
+## Objectives and status
 
-- Prevent automatic metadata fetching / overwriting from external providers (Google Books, etc.).
-- Still allow manual metadata editing in the UI if desired.
-- Respect metadata managed by the external book-processor tool (e.g. `metadata.json` files, custom fields, etc.).
-- Avoid the built-in `AbsMetadataFileScanner` and `quickMatchLibraryItem` logic from interfering during normal library scans.
-- Add clear configuration (server settings or environment variables) to control this behavior.
+- [x] Add `DISABLE_BUILTIN_METADATA_UPDATER=true` env var (env var + Docker config)
+- [x] Centralize the flag check into `server/utils/metadataUpdaterConfig.js` (`isBuiltinMetadataUpdaterDisabled()`)
+- [x] Block "Match All" (`Scanner.matchLibraryItems`) when flag is on
+- [x] Block automatic cover search (`BookScanner.searchForCover`) when flag is on
+- [x] Preserve existing curated metadata on rescan (fill-blanks-only in `BookScanner.js` apply loop)
+- [x] Add `disableBuiltinMetadataUpdater` server setting with (de)serialization (`ServerSettings.js`)
+- [x] Wire server setting into `isBuiltinMetadataUpdaterDisabled()` (env var overrides setting)
+- [x] Add UI toggle in Settings → Scanner section (`client/pages/config/index.vue`)
+- [x] Document manual vs automatic distinction (`SearchController.js` comments + this doc)
+- [ ] Modify or bypass `AbsMetadataFileScanner` behavior when external management is preferred (TODO T1.5 done at apply-loop level; sidecar `.abs`/`.nfo` paths still apply unconditionally)
+- [ ] Prefer embedded/sidecar cover art over fetched covers (TODO Epic 2)
+- [ ] Document end-to-end book-processor workflow (TODO T3.x)
+- [ ] (Optional) "Force External Metadata Sync" button/API endpoint (TODO backlog)
 
-## Current State (as of branch creation)
+## Manual vs automatic: the core principle
 
-- Branched from `main` at commit `04af0a4d` (v2.35.0 + GitLab migration).
-- No functional changes yet — this is the clean starting point.
+The flag blocks **automatic, scan-time** metadata/cover fetching only.
+**User-initiated** lookups remain available:
 
-## Planned / Desired Changes
+| Path | Gated by flag? |
+|---|---|
+| "Match All" (`Scanner.matchLibraryItems`) | ✅ blocked |
+| Automatic cover search during scan (`BookScanner.searchForCover`) | ✅ blocked |
+| Rescan overwriting populated fields (`BookScanner` apply loop) | ✅ blocked (fill-blanks only) |
+| Manual Quick Match (`Scanner.quickMatchLibraryItem`) | ❌ stays enabled |
+| `/api/search/books`, `/api/search/covers`, `/api/search/chapters` | ❌ stays enabled |
+| Manual cover search picker (Cover modal → socket → `CoverSearchManager`) | ❌ stays enabled |
 
-- [ ] Add a new server setting: `disableBuiltinMetadataUpdater` (or similar)
-- [ ] Disable / short-circuit calls to `Scanner.quickMatchLibraryItem` and `BookFinder.search` during automatic scans
-- [x] Add `DISABLE_BUILTIN_METADATA_UPDATER=true` env var (done via Docker)
-- [ ] Modify or bypass `AbsMetadataFileScanner` behavior when external management is preferred
-- [ ] Prevent background metadata refresh from running in other places
-- [ ] Document how to use the external book-processor tool with this Audiobookshelf instance
-- [ ] (Optional) Keep a manual "Force External Metadata Sync" button or API endpoint
+## How to disable the builtin metadata updater
 
-## Remotes on this branch
+### Option 1 — Environment variable (takes precedence)
 
-- `origin`   = GitLab (primary) — `git@gitlab.com:DanielAshley/audiobookshelf.git`
-- `github`   = Old GitHub fork (reference only)
-- `upstream` = advplyr/audiobookshelf on GitHub (for occasional merges of stable releases)
-
-## Docker Usage (Recommended)
-
-This branch includes Docker support for easy testing of your metadata changes:
-
-```bash
-# 1. Rebuild + restart cleanly (recommended)
-./rebuild.sh
-
-# 2. Or manually:
-docker compose build
-docker compose up -d
-```
-
-### Disabling the Builtin Metadata Updater
-
-Add this environment variable (already documented in `docker-compose.yml`):
+In `docker-compose.yml`:
 
 ```yaml
 environment:
   - DISABLE_BUILTIN_METADATA_UPDATER=true
 ```
 
-When enabled:
-- "Match All" and automatic cover/metadata fetching during scans are blocked
-- Manual Quick Match from the UI **still works** (you can use it if needed until you build your own)
-- Your external book-processor metadata will not be overwritten by automatic processes
+### Option 2 — Server setting (UI)
 
-### Manual vs automatic: what stays enabled
+In the ABS web UI: **Settings → Scanner → "Disable automatic metadata/cover fetching"** toggle.
 
-The flag only blocks **automatic** metadata fetching/overwriting (scan-time). **User-initiated**
-lookups remain available so you can still search manually when you choose to:
-- The `GET /api/search/books`, `/api/search/covers`, and `/api/search/chapters` endpoints
-  (`server/controllers/SearchController.js`) are explicit UI actions and are intentionally **not**
-  gated by the flag.
-- Manual Quick Match (`Scanner.quickMatchLibraryItem`) likewise stays enabled.
+The env var overrides the UI setting if both are set.
 
-## How to work on this branch
+### What "disabled" means in practice
+
+- "Match All" and automatic cover/metadata fetching during scans are blocked.
+- On rescan, **existing** metadata fields are preserved (fill-blanks only: new/empty fields still populate).
+- Manual Quick Match, cover search modal, and search endpoints remain available.
+- Your book-processor metadata will not be overwritten by automatic processes.
+
+## Key files changed in this fork
+
+| File | Change |
+|---|---|
+| `server/utils/metadataUpdaterConfig.js` | Central `isBuiltinMetadataUpdaterDisabled()` helper |
+| `server/scanner/Scanner.js` | Block "Match All"; import helper |
+| `server/scanner/BookScanner.js` | Block cover search; fill-blanks-only apply loop |
+| `server/controllers/SearchController.js` | Comments documenting manual paths stay on |
+| `server/objects/settings/ServerSettings.js` | `disableBuiltinMetadataUpdater` setting |
+| `client/pages/config/index.vue` | UI toggle in Scanner section |
+| `client/strings/en-us.json` | Label + tooltip string |
+| `docker-compose.yml` | Build-from-source config + env var |
+| `rebuild.sh` | Quick rebuild helper |
+| `docs/metadata-overwrite-audit.md` | Audit of all overwrite paths (input for Epic 2) |
+
+## Remotes
+
+- `origin`   = GitLab (primary) — `git@gitlab.com:DanielAshley/audiobookshelf.git`
+- `github`   = GitHub fork (reference)
+- `upstream` = advplyr/audiobookshelf on GitHub (for merging upstream releases)
+
+## Docker usage
 
 ```bash
-git checkout custom-metadata-updater
-# make changes
-git add .
-git commit -m "description of change"
-git push origin custom-metadata-updater
-```
+# Build from source and start
+docker compose build
+docker compose up -d
 
-Never merge this branch into `main` without careful review — `main` should stay clean and follow official releases.
+# Or use the rebuild helper
+./rebuild.sh
+```
 
 ---
 
-Last updated: $(date +%Y-%m-%d)
+Last updated: 2026-06-06
