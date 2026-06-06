@@ -42,7 +42,7 @@ this server must surface that data and **never overwrite it**.
 ## Epic 3 — Metadata display overhaul
 
 - [x] **T3.1** Research-only: review `/mnt/hdd1/git/book-processor` (`audiobook_pipeline/metadata_apply.py`, `metadata_extract.py`, `metadata_lookup.py`, `process_audiobooks.py`) and write a complete embedded-tag + sidecar-field inventory to `docs/book-processor-fields.md`. Deps: none. Done when: every written tag/field is listed with its tag name + meaning.
-- [ ] **T3.2** Map each book-processor field → ABS book metadata field; list fields ABS has no native slot for (e.g. `asin`). Append to `docs/book-processor-fields.md`. Deps: T3.1. Done when: mapping table + gap list exist.
+- [~] **T3.2** Map each book-processor field → ABS book metadata field; list fields ABS has no native slot for (e.g. `asin`). Append to `docs/book-processor-fields.md`. Deps: T3.1. Done when: mapping table + gap list exist.
 - [ ] **T3.3** Decide + document storage for gap fields (ABS custom metadata vs new columns). Deps: T3.2. Done when: a chosen approach is recorded with rationale.
 - [ ] **T3.4** Research-only: verify which embedded tags the scanner currently ingests (`server/scanner/BookScanner.js`, parsers in `server/utils/parsers/`). Note gaps in the doc. Deps: T3.1. Done when: ingest gaps listed.
 - [ ] **T3.5** Implement ingestion for any missing book-processor tags identified in T3.4 (store per T3.3). Deps: T3.3, T3.4. Done when: a scanned book exposes the previously-missing fields via API.
