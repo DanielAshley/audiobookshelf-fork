@@ -90,6 +90,16 @@
             </ui-tooltip>
           </div>
 
+          <div role="article" :aria-label="$strings.LabelSettingsDisableBuiltinMetadataUpdaterHelp" class="flex items-center py-2">
+            <ui-toggle-switch :label="$strings.LabelSettingsDisableBuiltinMetadataUpdater" v-model="newServerSettings.disableBuiltinMetadataUpdater" :disabled="updatingServerSettings" @input="(val) => updateSettingsKey('disableBuiltinMetadataUpdater', val)" />
+            <ui-tooltip aria-hidden="true" :text="$strings.LabelSettingsDisableBuiltinMetadataUpdaterHelp">
+              <p class="pl-4">
+                <span id="settings-disable-builtin-metadata-updater">{{ $strings.LabelSettingsDisableBuiltinMetadataUpdater }}</span>
+                <span class="material-symbols icon-text">info</span>
+              </p>
+            </ui-tooltip>
+          </div>
+
           <div class="pt-4">
             <h2 class="font-semibold">{{ $strings.HeaderSettingsWebClient }}</h2>
           </div>

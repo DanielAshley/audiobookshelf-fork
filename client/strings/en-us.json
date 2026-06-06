@@ -588,6 +588,8 @@
   "LabelSettingsBookshelfViewHelp": "Skeumorphic design with wooden shelves",
   "LabelSettingsChromecastSupport": "Chromecast support",
   "LabelSettingsDateFormat": "Date Format",
+  "LabelSettingsDisableBuiltinMetadataUpdater": "Disable automatic metadata/cover fetching",
+  "LabelSettingsDisableBuiltinMetadataUpdaterHelp": "When enabled, automatic metadata and cover fetching during library scans is disabled. Existing metadata is preserved on rescan (fill-blanks only for new fields). Manual Quick Match, cover search, and search endpoints remain available. Can also be set via the DISABLE_BUILTIN_METADATA_UPDATER environment variable.",
   "LabelSettingsEnableWatcher": "Automatically watch libraries for changes",
   "LabelSettingsEnableWatcherForLibrary": "Automatically watch library for changes",
   "LabelSettingsEnableWatcherHelp": "Enables the automatic adding/updating of items when file changes are detected. *Requires server restart",
