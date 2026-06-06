@@ -36,7 +36,8 @@ this server must surface that data and **never overwrite it**.
 - [x] **T2.1** Research-only: document the current cover-resolution order in `server/managers/CoverManager.js` + the cover logic in `server/scanner/BookScanner.js`. Write to `docs/cover-resolution.md`. Deps: none. Done when: doc shows where covers are chosen/fetched/written.
 - [x] **T2.2** On scan, extract and use the **embedded `covr` cover** from the audio file as the item cover when present. Deps: T2.1. Done when: a book with only an embedded cover shows that cover after scan.
 - [x] **T2.3** On scan, use a **sidecar `.jpg`/`.png`** in the book's folder as the cover when present (define precedence vs embedded in the doc). Deps: T2.1. Done when: a book with a folder image shows it after scan.
-- [~] **T2.4** When the flag is on, ensure cover refresh/fetch never replaces an existing embedded/sidecar cover. Deps: T2.2, T2.3, T1.7. Done when: refreshing a flagged item keeps the local cover.
+- [x] **T2.4** When the flag is on, ensure cover refresh/fetch never replaces an existing embedded/sidecar cover. Deps: T2.2, T2.3, T1.7.
+  > note: Satisfied by existing work. The only automatic cover-fetch path (`BookScanner.searchForCover`) is already gated by `isBuiltinMetadataUpdaterDisabled()` (T1.1). All other `downloadCoverFromUrlNew` callers are user-initiated (Quick Match cover, `uploadCover`/`updateCover` API, podcast add) and stay enabled per the block-automatic/keep-manual principle. No code change needed. Done when: refreshing a flagged item keeps the local cover.
 
 ## Epic 3 — Metadata display overhaul
 
