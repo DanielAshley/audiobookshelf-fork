@@ -208,3 +208,27 @@ are merged into the right shape.
 `confidence`, `source`, `match_status`, `audiobookshelf_id`, `cover_url` have no ABS
 Book model column. These don't need to be displayed in ABS — they're pipeline bookkeeping.
 If `audiobookshelf_id` is needed for round-tripping, it can be stored as a custom metadata field.
+
+---
+
+## T3.3 — Storage decision for gap fields
+
+**Decision: no new columns or custom metadata fields needed.**
+
+### Rationale
+
+Every book-processor field maps to a **native ABS Book model column** (see T3.2 mapping table).
+There are no fields that require a new DB column or the custom-metadata-provider mechanism.
+
+| Gap | Decision | Rationale |
+|---|---|---|
+| **Gap 1 — narrator** | Fix ingestion in `prober.js` / `AudioMetaTags.js` / `AudioFileScanner.js` (T3.5) | `narrators` is already a native `Book` column (JSON array). The data exists in the file; it just isn't being read. No storage change needed — only the probe-to-field pipeline needs patching. |
+| **Gap 2 — publisher freeform** | Resolved in T3.2 — already ingested | `prober.js` reads `publisher` key from ffprobe output, which covers the freeform fallback. |
+| **Gap 3 — series_number in metadata.json** | Verify in T3.4 | `series` is a native relation. Need to confirm `abmetadataGenerator.parseJson` handles the separate `series`/`series_number` keys correctly. No new column either way. |
+| **Gap 4 — pipeline-internal fields** (`confidence`, `source`, `audiobookshelf_id`, etc.) | Do not store in ABS | These are book-processor bookkeeping fields. They live in `metadata.json` alongside the book and are not useful to surface in the ABS UI. |
+
+### What T3.5 actually changes
+
+- `server/utils/prober.js` — add `file_tag_narrator: tryGrabTags(format, 'narrator')`
+- `server/objects/metadata/AudioMetaTags.js` — add `tagNarrator` property
+- `server/scanner/AudioFileScanner.js` — add `{ tag: 'tagNarrator', key: 'narrators' }` to `MetadataMapArray` (alongside `tagComposer` so books using ©wrt still work)
