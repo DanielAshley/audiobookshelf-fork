@@ -217,6 +217,11 @@ export default {
           sublist: true
         },
         {
+          text: this.$strings.LabelHas,
+          value: 'has',
+          sublist: true
+        },
+        {
           text: this.$strings.LabelTracks,
           value: 'tracks',
           sublist: true
@@ -349,6 +354,9 @@ export default {
           if (item) filterValue = item.name
         } else if (parts[0] === 'missing') {
           const item = this.missing.find((m) => m.id == decoded)
+          if (item) filterValue = item.name
+        } else if (parts[0] === 'has') {
+          const item = this.has.find((h) => h.id == decoded)
           if (item) filterValue = item.name
         } else {
           filterValue = decoded
@@ -493,6 +501,50 @@ export default {
         {
           id: 'series',
           name: this.$strings.LabelSeries
+        },
+        {
+          id: 'subtitle',
+          name: this.$strings.LabelSubtitle
+        },
+        {
+          id: 'tags',
+          name: this.$strings.LabelTags
+        }
+      ]
+    },
+    has() {
+      return [
+        {
+          id: 'asin',
+          name: 'ASIN'
+        },
+        {
+          id: 'isbn',
+          name: 'ISBN'
+        },
+        {
+          id: 'cover',
+          name: this.$strings.LabelCover
+        },
+        {
+          id: 'description',
+          name: this.$strings.LabelDescription
+        },
+        {
+          id: 'genres',
+          name: this.$strings.LabelGenres
+        },
+        {
+          id: 'language',
+          name: this.$strings.LabelLanguage
+        },
+        {
+          id: 'narrators',
+          name: this.$strings.LabelNarrator
+        },
+        {
+          id: 'publisher',
+          name: this.$strings.LabelPublisher
         },
         {
           id: 'subtitle',
