@@ -1087,6 +1087,7 @@ module.exports = {
    * @param {string} query
    * @param {number} limit
    * @param {number} offset
+   * book[] matches on: title, subtitle, asin, isbn, series name (subquery), narrator (json_each subquery), language
    * @returns {{book:object[], narrators:object[], authors:object[], tags:object[], series:object[]}}
    */
   async search(user, library, query, limit, offset) {
@@ -1096,8 +1097,14 @@ module.exports = {
 
     const matchTitle = textSearchQuery.matchExpression('book.title')
     const matchSubtitle = textSearchQuery.matchExpression('book.subtitle')
+    // Match books whose series name contains the query (subquery against bookSeries+series)
+    const matchSeriesName = textSearchQuery.matchExpression('s.name')
+    const seriesSubquery = `EXISTS (SELECT 1 FROM bookSeries bs JOIN series s ON bs.seriesId = s.id WHERE bs.bookId = book.id AND ${matchSeriesName})`
+    // Match narrator values (json_each — book-processor embeds narrator via freeform tag)
+    const matchNarratorValue = textSearchQuery.matchExpression('json_each.value')
+    const narratorSubquery = `EXISTS (SELECT 1 FROM json_each(book.narrators) WHERE json_valid(book.narrators) AND ${matchNarratorValue})`
 
-    // Search title, subtitle, asin, isbn
+    // Search title, subtitle, asin, isbn, series name, narrator, language
     const books = await Database.bookModel.findAll({
       where: [
         {
@@ -1111,6 +1118,13 @@ module.exports = {
             },
             {
               isbn: {
+                [Sequelize.Op.substring]: query
+              }
+            },
+            Sequelize.literal(seriesSubquery),
+            Sequelize.literal(narratorSubquery),
+            {
+              language: {
                 [Sequelize.Op.substring]: query
               }
             }
