@@ -62,7 +62,7 @@ this server must surface that data and **never overwrite it**.
 - [x] **T4.3** Add a client settings UI section for the T4.2 settings (under `client/pages/config/`). Deps: T4.2. Done when: fields read/write the settings.
 - [x] **T4.4** Create a `Suggestion` model + migration (`server/models/Suggestion.js`): userId, type (`next-book`|`purchase`), libraryItemId (nullable for purchases), title/author/series fields, score, rationale, generatedAt. Deps: none. Done when: migration runs clean and the table exists.
   > note: Migration file v2.35.1-create-suggestions-table.js uses createTable (idempotent — skips if table exists). Model registered in Database.js with suggestionModel getter. replaceForUser() helper added for atomic bulk replace in T4.5/T5/T6.
-- [ ] **T4.5** Add a manual "refresh suggestions" API endpoint that (re)generates and caches suggestions for the user. Deps: T4.1, T4.4. Done when: hitting the endpoint populates/updates the Suggestion table.
+- [~] **T4.5** Add a manual "refresh suggestions" API endpoint that (re)generates and caches suggestions for the user. Deps: T4.1, T4.4. Done when: hitting the endpoint populates/updates the Suggestion table.
 - [ ] **T4.6** Wire background generation: regenerate on library scan complete / new-book added and on the `suggestionRefreshHours` interval (reuse task/cron infra in `server/managers/`). Deps: T4.5. Done when: adding a book triggers a (debounced) regeneration.
 
 ## Epic 5 — AI "Next Book" suggestions
