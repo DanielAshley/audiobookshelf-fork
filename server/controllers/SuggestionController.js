@@ -47,8 +47,14 @@ class SuggestionController {
     }
 
     try {
-      const suggestions = await SuggestionController.generateNextBookSuggestions(user)
-      res.json({ count: suggestions.length, suggestions: suggestions.map((s) => s.toJSON()) })
+      const [nextBook, purchase] = await Promise.all([
+        SuggestionController.generateNextBookSuggestions(user),
+        SuggestionController.generatePurchaseSuggestions(user)
+      ])
+      res.json({
+        nextBook: nextBook.map((s) => s.toJSON()),
+        purchase: purchase.map((s) => s.toJSON())
+      })
     } catch (error) {
       Logger.error(`[SuggestionController] refreshSuggestions failed for user "${user.username}":`, error)
       res.status(500).json({ error: 'Failed to generate suggestions' })
@@ -235,6 +241,121 @@ class SuggestionController {
    * @param {object[]} candidates
    * @returns {Promise<object[]>}
    */
+  /**
+   * Generate purchase suggestions by combining:
+   *   1. Series gaps (T6.1) — deterministic, high confidence
+   *   2. LLM "you might like" based on finished books — LLM, lower confidence
+   * Deduplicates against all owned titles (case-insensitive).
+   *
+   * @param {import('../models/User')} user
+   * @returns {Promise<import('../models/Suggestion')[]>}
+   */
+  static async generatePurchaseSuggestions(user) {
+    // ── Collect owned titles for dedup ────────────────────────────────────────
+    const allLibraryItems = await Database.libraryItemModel.findAll({
+      where: { mediaType: 'book' },
+      include: [{ model: Database.bookModel, attributes: ['title'] }]
+    })
+    const ownedTitles = new Set(
+      allLibraryItems.map((li) => (li.book?.title || '').toLowerCase().trim()).filter(Boolean)
+    )
+
+    const rows = []
+
+    // ── Phase 1: series gaps ──────────────────────────────────────────────────
+    const gaps = await SuggestionController.detectSeriesGaps(user)
+    for (const gap of gaps) {
+      rows.push({
+        libraryItemId: null,
+        title: gap.suggestedTitle,
+        author: null,
+        seriesName: gap.seriesName,
+        seriesSequence: gap.nextSequence,
+        score: 0.9, // high confidence — deterministic
+        rationale: `Next in the ${gap.seriesName} series after "${gap.lastBookTitle}".`
+      })
+    }
+
+    // ── Phase 2: LLM "you might like" ────────────────────────────────────────
+    const { reachable } = await isReachable()
+    if (reachable) {
+      // Build reading history from finished books
+      const allProgress = await Database.mediaProgressModel.findAll({
+        where: { userId: user.id }
+      })
+      const finishedBookIds = new Set(
+        allProgress.filter((mp) => mp.isFinished).map((mp) => mp.mediaItemId)
+      )
+
+      if (finishedBookIds.size > 0) {
+        // Load finished books for context
+        const finishedItems = await Database.libraryItemModel.findAll({
+          where: { mediaType: 'book' },
+          include: [{
+            model: Database.bookModel,
+            attributes: ['id', 'title'],
+            include: [{ model: Database.bookAuthorModel, include: [{ model: Database.authorModel, attributes: ['name'] }] }]
+          }]
+        })
+
+        const finishedBooks = finishedItems
+          .filter((li) => finishedBookIds.has(li.book?.id))
+          .map((li) => {
+            const authors = (li.book.bookAuthors || []).map((ba) => ba.author?.name).filter(Boolean)
+            return `"${li.book.title}" by ${authors.join(', ') || 'Unknown'}`
+          })
+          .slice(0, 30) // cap context size
+
+        const prompt = [
+          'You are an audiobook recommendation assistant.',
+          'Based on the user\'s reading history below, suggest up to 5 audiobooks they do NOT already own.',
+          'These should be books similar in genre, author, or theme to what they have read.',
+          '',
+          'Return ONLY a JSON array — no other text — where each element is:',
+          '{"title": "<book title>", "author": "<author name>", "rationale": "<one sentence why>", "confidence": <0.0-1.0>}',
+          '',
+          'Reading history (recently finished):',
+          finishedBooks.join('\n')
+        ].join('\n')
+
+        const llmResult = await promptJSON(prompt, {
+          system: 'You are a helpful audiobook recommendation assistant. Respond only with valid JSON.'
+        })
+
+        if (Array.isArray(llmResult)) {
+          for (const item of llmResult) {
+            if (typeof item.title !== 'string' || !item.title.trim()) continue
+            const titleKey = item.title.toLowerCase().trim()
+
+            // Skip if already owned or already in rows from gap detection
+            if (ownedTitles.has(titleKey)) continue
+            if (rows.some((r) => r.title?.toLowerCase().trim() === titleKey)) continue
+
+            rows.push({
+              libraryItemId: null,
+              title: item.title.trim(),
+              author: typeof item.author === 'string' ? item.author.trim() : null,
+              seriesName: null,
+              seriesSequence: null,
+              score: Math.max(0, Math.min(0.8, typeof item.confidence === 'number' ? item.confidence : 0.6)),
+              rationale: typeof item.rationale === 'string' ? item.rationale.slice(0, 300) : null
+            })
+          }
+        }
+      }
+    }
+
+    if (!rows.length) {
+      await Database.suggestionModel.replaceForUser(user.id, 'purchase', [])
+      return []
+    }
+
+    // Sort: gap-based (score 0.9) first, LLM suggestions by confidence
+    rows.sort((a, b) => b.score - a.score)
+
+    return Database.suggestionModel.replaceForUser(user.id, 'purchase', rows)
+  }
+
   /**
    * Re-rank candidates via Ollama and attach a one-line rationale to each.
    * Falls back to deterministic order (with null rationales) when Ollama is down
