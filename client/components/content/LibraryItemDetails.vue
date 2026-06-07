@@ -1,6 +1,14 @@
 <template>
   <div>
-    <div v-if="narrators?.length" class="flex py-0.5 mt-4">
+    <div v-if="subtitle" role="paragraph" class="flex py-0.5 mt-4">
+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelSubtitle }}</span>
+      </div>
+      <div class="italic text-gray-300">
+        {{ subtitle }}
+      </div>
+    </div>
+    <div v-if="narrators?.length" class="flex py-0.5" :class="subtitle ? '' : 'mt-4'">
       <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
         <span class="text-white/60 uppercase text-sm">{{ $strings.LabelNarrators }}</span>
       </div>
@@ -147,6 +155,9 @@ export default {
     },
     publisher() {
       return this.mediaMetadata.publisher || ''
+    },
+    subtitle() {
+      return this.mediaMetadata.subtitle || null
     },
     narrators() {
       return this.mediaMetadata.narrators || []
