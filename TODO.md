@@ -94,7 +94,7 @@ this server must surface that data and **never overwrite it**.
 
 ## Epic 7 — Large-library searchability (1000+ books)
 
-- [ ] **T7.1** Research-only: profile current search (`server/controllers/SearchController.js`, library search queries, nunicode FTS) at 1000+ items; write findings + bottlenecks to `docs/search-audit.md`. Deps: none. Done when: doc lists current behavior + concrete improvement targets.
+- [~] **T7.1** Research-only: profile current search (`server/controllers/SearchController.js`, library search queries, nunicode FTS) at 1000+ items; write findings + bottlenecks to `docs/search-audit.md`. Deps: none. Done when: doc lists current behavior + concrete improvement targets.
 - [ ] **T7.2** Extend search to match book-processor custom fields (`asin`, `narrator`, `series`). Deps: T7.1, T3.5. Done when: searching those fields returns matches.
 - [ ] **T7.3** Add structured filters/sorts useful at scale (backend). Deps: T7.1. Done when: new filter/sort params work via API.
 - [ ] **T7.4** Improve the client search/filter UX for large libraries. Deps: T7.3. Done when: filters are usable + responsive on a large library.
