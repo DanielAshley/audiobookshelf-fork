@@ -188,35 +188,78 @@ class SuggestionController {
    * @param {object[]} candidates
    * @returns {Promise<object[]>}
    */
+  /**
+   * Re-rank candidates via Ollama and attach a one-line rationale to each.
+   * Falls back to deterministic order (with null rationales) when Ollama is down
+   * or returns an unusable response — the caller always gets a usable list.
+   *
+   * @param {import('../models/User')} user
+   * @param {object[]} candidates — pre-sorted by deterministic score
+   * @returns {Promise<object[]>}
+   */
   static async ollamaRerank(user, candidates) {
     const { reachable } = await isReachable()
     if (!reachable) {
-      Logger.debug('[SuggestionController] Ollama unreachable — using deterministic order')
+      Logger.debug('[SuggestionController] Ollama unreachable — using deterministic order without rationales')
       return candidates
     }
 
+    // Build a compact list including the scoring signals so the model has context
     const listText = candidates
-      .map((c, i) => `${i + 1}. "${c.title}"${c.seriesName ? ` (${c.seriesName} #${c.seriesSequence})` : ''} by ${c.author || 'Unknown'} [score: ${c.score.toFixed(2)}]`)
+      .map((c, i) => {
+        const series = c.seriesName ? ` (${c.seriesName}${c.seriesSequence ? ' #' + c.seriesSequence : ''})` : ''
+        const why = (c.signals || []).join(', ')
+        return `${i + 1}. "${c.title}"${series} by ${c.author || 'Unknown'} [signals: ${why || 'series-next'}]`
+      })
       .join('\n')
 
-    const prompt = `You are a book recommendation assistant. Given this ranked list of audiobooks the user should read next (ranked by series progress and completion), provide a short one-sentence rationale for each book explaining why it is recommended. Return a JSON array with objects: {"index": <1-based>, "rationale": "<one sentence>"}. Only return the JSON array, no other text.\n\nBooks:\n${listText}`
+    const prompt = [
+      'You are a personalised audiobook recommendation assistant.',
+      'The list below shows audiobooks the user should read next, pre-ranked by series progress.',
+      'For each book, write a single friendly sentence explaining why the user should read it next.',
+      'Optionally re-order the books if you think a different order better suits a typical reader.',
+      '',
+      'Return ONLY a JSON array — no other text — where each element is:',
+      '{"index": <original 1-based position>, "rank": <your suggested 1-based rank>, "rationale": "<one sentence>"}',
+      '',
+      'Books:',
+      listText
+    ].join('\n')
 
-    const result = await promptJSON(prompt, { system: 'You are a helpful audiobook recommendation assistant. Respond only with valid JSON.' })
+    const result = await promptJSON(prompt, {
+      system: 'You are a helpful audiobook recommendation assistant. Respond only with valid JSON.'
+    })
 
-    if (!Array.isArray(result)) {
-      Logger.debug('[SuggestionController] Ollama response was not an array — using deterministic order')
+    // Graceful degradation: if Ollama returned nothing useful, keep deterministic order
+    if (!Array.isArray(result) || !result.length) {
+      Logger.debug('[SuggestionController] Ollama returned no usable array — using deterministic order')
       return candidates
     }
 
-    // Attach rationales
-    const out = [...candidates]
+    // Build a map from original index → { rationale, rank }
+    const annoMap = {}
     for (const item of result) {
       const idx = (item.index || 0) - 1
-      if (idx >= 0 && idx < out.length && typeof item.rationale === 'string') {
-        out[idx] = { ...out[idx], rationale: item.rationale.slice(0, 300) }
+      if (idx >= 0 && idx < candidates.length) {
+        annoMap[idx] = {
+          rationale: typeof item.rationale === 'string' ? item.rationale.slice(0, 300) : null,
+          rank: typeof item.rank === 'number' && item.rank > 0 ? item.rank : idx + 1
+        }
       }
     }
-    return out
+
+    // Attach rationales; re-order by Ollama rank where provided, keeping deterministic
+    // order as tiebreaker for any missing entries.
+    const annotated = candidates.map((c, i) => ({
+      ...c,
+      rationale: annoMap[i]?.rationale ?? null,
+      _ollamaRank: annoMap[i]?.rank ?? i + 1
+    }))
+
+    annotated.sort((a, b) => a._ollamaRank - b._ollamaRank || candidates.indexOf(a) - candidates.indexOf(b))
+
+    // Strip internal sort key before returning
+    return annotated.map(({ _ollamaRank, ...rest }) => rest)
   }
 }
 
