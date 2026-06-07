@@ -62,6 +62,14 @@ class ServerSettings {
 
     this.logLevel = Logger.logLevel
 
+    // AI / Ollama settings (see server/utils/ollama.js)
+    // OLLAMA_BASE_URL and OLLAMA_MODEL env vars override these at runtime.
+    this.aiEnabled = false
+    this.ollamaUrl = 'http://localhost:11434'
+    this.ollamaModel = ''
+    // How often (in hours) to regenerate AI suggestions in the background (0 = disabled)
+    this.suggestionRefreshHours = 24
+
     this.version = packageJson.version
     this.buildNumber = packageJson.buildNumber
 
@@ -129,6 +137,12 @@ class ServerSettings {
     this.language = settings.language || 'en-us'
     this.allowedOrigins = settings.allowedOrigins || []
     this.logLevel = settings.logLevel || Logger.logLevel
+
+    this.aiEnabled = !!settings.aiEnabled
+    this.ollamaUrl = settings.ollamaUrl || 'http://localhost:11434'
+    this.ollamaModel = settings.ollamaModel || ''
+    this.suggestionRefreshHours = !isNaN(settings.suggestionRefreshHours) ? Number(settings.suggestionRefreshHours) : 24
+
     this.version = settings.version || null
     this.buildNumber = settings.buildNumber || 0 // Added v2.4.5
 
@@ -242,6 +256,10 @@ class ServerSettings {
       language: this.language,
       allowedOrigins: this.allowedOrigins,
       logLevel: this.logLevel,
+      aiEnabled: this.aiEnabled,
+      ollamaUrl: this.ollamaUrl,
+      ollamaModel: this.ollamaModel,
+      suggestionRefreshHours: this.suggestionRefreshHours,
       version: this.version,
       buildNumber: this.buildNumber,
       authLoginCustomMessage: this.authLoginCustomMessage,
