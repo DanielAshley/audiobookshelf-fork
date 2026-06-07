@@ -101,6 +101,35 @@
           </div>
 
           <div class="pt-4">
+            <h2 class="font-semibold">{{ $strings.HeaderSettingsAI }}</h2>
+          </div>
+
+          <div role="article" :aria-label="$strings.LabelAIEnabledHelp" class="flex items-center py-2">
+            <ui-toggle-switch :label="$strings.LabelAIEnabled" v-model="newServerSettings.aiEnabled" :disabled="updatingServerSettings" @input="(val) => updateSettingsKey('aiEnabled', val)" />
+            <ui-tooltip aria-hidden="true" :text="$strings.LabelAIEnabledHelp">
+              <p class="pl-4">
+                <span>{{ $strings.LabelAIEnabled }}</span>
+                <span class="material-symbols icon-text">info</span>
+              </p>
+            </ui-tooltip>
+          </div>
+
+          <div v-if="newServerSettings.aiEnabled" class="ml-2 space-y-2 pb-2">
+            <div class="py-1">
+              <ui-text-input-with-label v-model="newServerSettings.ollamaUrl" :disabled="updatingServerSettings" :label="$strings.LabelAIOllamaUrl" @blur="updateSettingsKey('ollamaUrl', newServerSettings.ollamaUrl)" />
+              <p class="text-xs ml-1 text-white/60 mt-0.5">{{ $strings.LabelAIOllamaUrlHelp }}</p>
+            </div>
+            <div class="py-1">
+              <ui-text-input-with-label v-model="newServerSettings.ollamaModel" :disabled="updatingServerSettings" :label="$strings.LabelAIOllamaModel" @blur="updateSettingsKey('ollamaModel', newServerSettings.ollamaModel)" />
+              <p class="text-xs ml-1 text-white/60 mt-0.5">{{ $strings.LabelAIOllamaModelHelp }}</p>
+            </div>
+            <div class="py-1 max-w-36">
+              <ui-text-input-with-label v-model.number="newServerSettings.suggestionRefreshHours" :disabled="updatingServerSettings" type="number" :label="$strings.LabelAISuggestionRefreshHours" @blur="updateSettingsKey('suggestionRefreshHours', Number(newServerSettings.suggestionRefreshHours) || 0)" />
+              <p class="text-xs ml-1 text-white/60 mt-0.5">{{ $strings.LabelAISuggestionRefreshHoursHelp }}</p>
+            </div>
+          </div>
+
+          <div class="pt-4">
             <h2 class="font-semibold">{{ $strings.HeaderSettingsWebClient }}</h2>
           </div>
 
