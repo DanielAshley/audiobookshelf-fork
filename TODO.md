@@ -81,7 +81,7 @@ this server must surface that data and **never overwrite it**.
 
 ## Epic 6 — "Suggested Purchases" (books you don't own)
 
-- [ ] **T6.1** Implement series-gap detection: series where the user finished book N but the library has no N+1 (series sequence logic in `server/utils/queries/seriesFilters.js`). Deps: T4.4. Done when: a query returns concrete missing next-in-series titles.
+- [~] **T6.1** Implement series-gap detection: series where the user finished book N but the library has no N+1 (series sequence logic in `server/utils/queries/seriesFilters.js`). Deps: T4.4. Done when: a query returns concrete missing next-in-series titles.
 - [ ] **T6.2** Add LLM "you might like" generation via `ollama.js`: propose titles NOT in the library from reading history; validate against owned items to drop duplicates; flag low confidence. Deps: T4.5. Done when: refresh yields deduped not-owned suggestions.
 - [ ] **T6.3** Persist purchase suggestions (`type=purchase`) and add an API endpoint to fetch them. Deps: T6.1, T6.2. Done when: endpoint returns the user's purchase suggestions.
 - [ ] **T6.4** Add a dedicated **Suggested Purchases** page/section in the client. Deps: T6.3. Done when: the page lists suggestions with series/why.
