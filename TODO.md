@@ -57,7 +57,7 @@ this server must surface that data and **never overwrite it**.
 
 ## Epic 4 — Ollama integration layer (gates Epics 5 & 6)
 
-- [ ] **T4.1** Add `server/utils/ollama.js`: base URL + model from settings/env (`http://localhost:11434` default), request timeout, a JSON-mode prompt helper, and a `isReachable()` health check. Deps: none. Done when: a unit/manual call returns parsed JSON and fails gracefully (no throw) when Ollama is down.
+- [~] **T4.1** Add `server/utils/ollama.js`: base URL + model from settings/env (`http://localhost:11434` default), request timeout, a JSON-mode prompt helper, and a `isReachable()` health check. Deps: none. Done when: a unit/manual call returns parsed JSON and fails gracefully (no throw) when Ollama is down.
 - [ ] **T4.2** Add AI settings to `server/objects/settings/ServerSettings.js`: `aiEnabled`, `ollamaUrl`, `ollamaModel`, `suggestionRefreshHours`. Deps: none. Done when: settings persist + appear in API payload.
 - [ ] **T4.3** Add a client settings UI section for the T4.2 settings (under `client/pages/config/`). Deps: T4.2. Done when: fields read/write the settings.
 - [ ] **T4.4** Create a `Suggestion` model + migration (`server/models/Suggestion.js`): userId, type (`next-book`|`purchase`), libraryItemId (nullable for purchases), title/author/series fields, score, rationale, generatedAt. Deps: none. Done when: migration runs clean and the table exists.
