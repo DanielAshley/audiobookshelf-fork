@@ -24,6 +24,13 @@ class LibraryScanner {
     this.scanningFilesChanged = false
     /** @type {[import('../Watcher').PendingFileUpdate[], Task][]} */
     this.pendingFileUpdatesToScan = []
+
+    /**
+     * Optional hook called after each successful (non-canceled) library scan.
+     * Set by Server.js to CronManager.triggerSuggestionRefresh after init.
+     * @type {(() => void)|null}
+     */
+    this.postScanHook = null
   }
 
   /**
@@ -132,6 +139,11 @@ class LibraryScanner {
     TaskManager.taskFinished(task)
 
     libraryScan.saveLog()
+
+    // Trigger debounced AI suggestion refresh after a successful book library scan
+    if (!libraryScan.isCanceled && library.isBook && this.postScanHook) {
+      try { this.postScanHook() } catch (e) { /* non-critical */ }
+    }
   }
 
   /**

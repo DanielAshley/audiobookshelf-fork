@@ -171,6 +171,8 @@ class Server {
 
     const libraries = await Database.libraryModel.getAllWithFolders()
     await this.cronManager.init(libraries)
+    // Wire post-scan hook so library scans trigger debounced suggestion refresh
+    LibraryScanner.postScanHook = this.cronManager.triggerSuggestionRefresh.bind(this.cronManager)
     this.apiCacheManager.init()
 
     if (Database.serverSettings.scannerDisableWatcher) {

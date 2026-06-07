@@ -64,7 +64,8 @@ this server must surface that data and **never overwrite it**.
   > note: Migration file v2.35.1-create-suggestions-table.js uses createTable (idempotent — skips if table exists). Model registered in Database.js with suggestionModel getter. replaceForUser() helper added for atomic bulk replace in T4.5/T5/T6.
 - [x] **T4.5** Add a manual "refresh suggestions" API endpoint that (re)generates and caches suggestions for the user. Deps: T4.1, T4.4. Done when: hitting the endpoint populates/updates the Suggestion table.
   > note: SuggestionController implements scoreCandidates() (series-next +0.8, finished-prior +0.5, half-abandoned -0.4) and ollamaRerank() (attaches rationales, degrades to deterministic order if Ollama is down). Routes: POST /api/suggestions/refresh + GET /api/suggestions. T5.4 adds the personalised shelf reading from this cache; T6 adds purchase suggestions.
-- [~] **T4.6** Wire background generation: regenerate on library scan complete / new-book added and on the `suggestionRefreshHours` interval (reuse task/cron infra in `server/managers/`). Deps: T4.5. Done when: adding a book triggers a (debounced) regeneration.
+- [x] **T4.6** Wire background generation: regenerate on library scan complete / new-book added and on the `suggestionRefreshHours` interval (reuse task/cron infra in `server/managers/`). Deps: T4.5. Done when: adding a book triggers a (debounced) regeneration.
+  > note: CronManager gets initSuggestionRefreshCron() (periodic interval via node-cron) + triggerSuggestionRefresh() (60s debounce). LibraryScanner.postScanHook fires after each successful book library scan; Server.js wires it to cronManager.triggerSuggestionRefresh after init. All paths check aiEnabled before running.
 
 ## Epic 5 — AI "Next Book" suggestions
 

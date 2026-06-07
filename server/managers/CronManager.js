@@ -5,6 +5,7 @@ const Database = require('../Database')
 const LibraryScanner = require('../scanner/LibraryScanner')
 
 const ShareManager = require('./ShareManager')
+const SuggestionController = require('../controllers/SuggestionController')
 
 class CronManager {
   constructor(podcastManager, playbackSessionManager) {
@@ -17,6 +18,11 @@ class CronManager {
     this.podcastCrons = []
 
     this.podcastCronExpressionsExecuting = []
+
+    /** @type {NodeJS.Timeout|null} debounce timer for post-scan suggestion refresh */
+    this._suggestionDebounceTimer = null
+    /** @type {import('node-cron').ScheduledTask|null} */
+    this._suggestionIntervalCron = null
   }
 
   /**
@@ -28,6 +34,77 @@ class CronManager {
     this.initOpenSessionCleanupCron()
     this.initLibraryScanCrons(libraries)
     await this.initPodcastCrons()
+    this.initSuggestionRefreshCron()
+  }
+
+  /**
+   * Schedule periodic suggestion refresh based on ServerSettings.suggestionRefreshHours.
+   * Called on startup and should be re-called when the setting changes.
+   */
+  initSuggestionRefreshCron() {
+    // Stop any existing interval cron
+    if (this._suggestionIntervalCron) {
+      this._suggestionIntervalCron.stop()
+      this._suggestionIntervalCron = null
+    }
+
+    const settings = Database.serverSettings
+    if (!settings?.aiEnabled) return
+
+    const hours = settings.suggestionRefreshHours || 0
+    if (!hours || hours <= 0) return
+
+    // Build a valid cron expression for "every N hours"
+    // node-cron supports */N for hours only if N divides 24; otherwise run at a fixed hour offset
+    const expression = `0 */${hours} * * *`
+    if (!cron.validate(expression)) {
+      Logger.warn(`[CronManager] Invalid suggestion refresh cron expression "${expression}" for ${hours}h interval`)
+      return
+    }
+
+    Logger.info(`[CronManager] Scheduling suggestion refresh cron every ${hours}h`)
+    this._suggestionIntervalCron = cron.schedule(expression, () => {
+      this.runSuggestionRefreshForAllUsers()
+    })
+  }
+
+  /**
+   * Debounced suggestion refresh — call this after a library scan or new-book event.
+   * Waits 60 s before triggering so rapid sequential scans are collapsed into one refresh.
+   */
+  triggerSuggestionRefresh() {
+    const settings = Database.serverSettings
+    if (!settings?.aiEnabled) return
+
+    if (this._suggestionDebounceTimer) clearTimeout(this._suggestionDebounceTimer)
+    this._suggestionDebounceTimer = setTimeout(() => {
+      this._suggestionDebounceTimer = null
+      this.runSuggestionRefreshForAllUsers()
+    }, 60 * 1000) // 60 s debounce
+  }
+
+  /**
+   * Run next-book suggestion generation for every active user.
+   * Errors per user are caught so one failure doesn't block others.
+   */
+  async runSuggestionRefreshForAllUsers() {
+    const settings = Database.serverSettings
+    if (!settings?.aiEnabled) return
+
+    Logger.info('[CronManager] Running background suggestion refresh for all users')
+    try {
+      const users = await Database.userModel.findAll({ where: { isActive: true } })
+      for (const user of users) {
+        try {
+          await SuggestionController.generateNextBookSuggestions(user)
+          Logger.debug(`[CronManager] Suggestion refresh complete for user "${user.username}"`)
+        } catch (err) {
+          Logger.error(`[CronManager] Suggestion refresh failed for user "${user.username}":`, err)
+        }
+      }
+    } catch (err) {
+      Logger.error('[CronManager] Failed to load users for suggestion refresh:', err)
+    }
   }
 
   /**
