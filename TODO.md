@@ -52,7 +52,7 @@ this server must surface that data and **never overwrite it**.
   > note: Fixed 3 gaps. (1) prober.js: added file_tag_narrator for ----:com.apple.iTunes:NARRATOR freeform tag. (2) AudioMetaTags.js: added tagNarrator property. (3) AudioFileScanner.js: tagNarrator (altTag: tagComposer) in MetadataMapArray so dedicated tag wins over ©wrt fallback. (4) abmetadataGenerator.js: convert narrator string→narrators array (Gap 3b); handle series plain string + series_num separate key → [{name,sequence}] (Gap 3a), with Array.isArray guard to fix string.map() bug.
 - [x] **T3.6** Redesign the item detail view core layout (confirm path under `client/pages/item/`) to prominently show the populated book-processor fields. Deps: T3.2. Done when: detail page emphasizes real fields, de-emphasizes empty ones.
   > note: Most book-processor fields (narrators, year, publisher, genres, tags, language) were already displayed. Added the two missing identifiers: ASIN and ISBN rows in LibraryItemDetails.vue (conditionally rendered — hidden when empty). String keys LabelASIN + LabelISBN added to en-us.json. Component path: client/components/content/LibraryItemDetails.vue, used by client/pages/item/_id/index.vue.
-- [ ] **T3.7** Surface the gap/custom fields (e.g. `asin`, `narrator`) in the detail view. Deps: T3.5, T3.6. Done when: custom fields render when present.
+- [~] **T3.7** Surface the gap/custom fields (e.g. `asin`, `narrator`) in the detail view. Deps: T3.5, T3.6. Done when: custom fields render when present.
 
 ## Epic 4 — Ollama integration layer (gates Epics 5 & 6)
 
