@@ -35,6 +35,7 @@ const MiscController = require('../controllers/MiscController')
 const ShareController = require('../controllers/ShareController')
 const StatsController = require('../controllers/StatsController')
 const ApiKeyController = require('../controllers/ApiKeyController')
+const SuggestionController = require('../controllers/SuggestionController')
 
 class ApiRouter {
   constructor(Server) {
@@ -354,6 +355,10 @@ class ApiRouter {
     this.router.patch('/auth-settings', MiscController.updateAuthSettings.bind(this))
     this.router.post('/watcher/update', MiscController.updateWatchedPath.bind(this))
     this.router.get('/logger-data', MiscController.getLoggerData.bind(this))
+
+    // AI Suggestions
+    this.router.post('/suggestions/refresh', SuggestionController.middleware.bind(this), SuggestionController.refreshSuggestions.bind(SuggestionController))
+    this.router.get('/suggestions', SuggestionController.middleware.bind(this), SuggestionController.getSuggestions.bind(SuggestionController))
   }
 
   //
