@@ -51,6 +51,11 @@ export default {
             id: 'config-stats',
             title: this.$strings.HeaderYourStats,
             path: '/config/stats'
+          },
+          {
+            id: 'config-purchases',
+            title: this.$strings.HeaderSuggestedPurchases,
+            path: '/config/purchases'
           }
         ]
       }
@@ -127,6 +132,11 @@ export default {
           id: 'config-stats',
           title: this.$strings.HeaderYourStats,
           path: '/config/stats'
+        })
+        configRoutes.push({
+          id: 'config-purchases',
+          title: this.$strings.HeaderSuggestedPurchases,
+          path: '/config/purchases'
         })
       }
 
