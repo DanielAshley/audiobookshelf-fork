@@ -87,7 +87,7 @@ this server must surface that data and **never overwrite it**.
   > note: generatePurchaseSuggestions(): phase 1 = series gaps (score 0.9, deterministic); phase 2 = Ollama prompt with up to 30 finished books → up to 5 suggestions, deduped against all owned titles (case-insensitive) and existing gap rows, confidence capped at 0.8. refreshSuggestions() now runs both generators in parallel. Verified dedup: owned+empty skipped, gap rows not re-added.
 - [x] **T6.3** Persist purchase suggestions (`type=purchase`) and add an API endpoint to fetch them. Deps: T6.1, T6.2. Done when: endpoint returns the user's purchase suggestions.
   > note: Fully satisfied by T6.2. replaceForUser(user.id,'purchase',rows) persists in generatePurchaseSuggestions(). GET /api/suggestions (registered in ApiRouter.js:361) returns {nextBook,purchase} split by type, ordered score DESC. No code change needed.
-- [ ] **T6.4** Add a dedicated **Suggested Purchases** page/section in the client. Deps: T6.3. Done when: the page lists suggestions with series/why.
+- [~] **T6.4** Add a dedicated **Suggested Purchases** page/section in the client. Deps: T6.3. Done when: the page lists suggestions with series/why.
 - [ ] **T6.5** Optional: add outbound search links (Goodreads/Audible search URL) per suggestion. Deps: T6.4. Done when: each suggestion links out (no account integration).
 
 ## Epic 7 — Large-library searchability (1000+ books)
