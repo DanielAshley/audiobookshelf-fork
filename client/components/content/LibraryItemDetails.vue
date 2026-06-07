@@ -65,6 +65,22 @@
         <nuxt-link :to="`/library/${libraryId}/bookshelf?filter=languages.${$encode(language)}`" class="hover:underline">{{ language }}</nuxt-link>
       </div>
     </div>
+    <div v-if="asin" class="flex py-0.5">
+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelASIN }}</span>
+      </div>
+      <div>
+        <span>{{ asin }}</span>
+      </div>
+    </div>
+    <div v-if="isbn" class="flex py-0.5">
+      <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
+        <span class="text-white/60 uppercase text-sm">{{ $strings.LabelISBN }}</span>
+      </div>
+      <div>
+        <span>{{ isbn }}</span>
+      </div>
+    </div>
     <div v-if="tracks.length || (isPodcast && totalPodcastDuration)" role="paragraph" class="flex py-0.5">
       <div class="w-34 min-w-34 sm:w-34 sm:min-w-34 break-words">
         <span class="text-white/60 uppercase text-sm">{{ $strings.LabelDuration }}</span>
@@ -137,6 +153,12 @@ export default {
     },
     language() {
       return this.mediaMetadata.language || null
+    },
+    asin() {
+      return this.mediaMetadata.asin || null
+    },
+    isbn() {
+      return this.mediaMetadata.isbn || null
     },
     durationPretty() {
       if (this.isPodcast) return this.$elapsedPrettyExtended(this.totalPodcastDuration)
