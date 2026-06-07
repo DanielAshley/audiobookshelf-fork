@@ -217,6 +217,25 @@ module.exports = {
           [Sequelize.Op.eq]: null
         }
       }
+    } else if (group === 'has') {
+      // Opposite of 'missing' — filter for items where the field IS set
+      if (['asin', 'isbn', 'subtitle', 'publishedYear', 'description', 'publisher', 'language', 'cover'].includes(value)) {
+        let key = value
+        if (value === 'cover') key = 'coverPath'
+        mediaWhere[key] = {
+          [Sequelize.Op.and]: [
+            { [Sequelize.Op.not]: null },
+            { [Sequelize.Op.ne]: '' }
+          ]
+        }
+      } else if (['genres', 'tags', 'narrators'].includes(value)) {
+        mediaWhere[value] = {
+          [Sequelize.Op.and]: [
+            { [Sequelize.Op.not]: null },
+            Sequelize.where(Sequelize.fn('json_array_length', Sequelize.col(value)), { [Sequelize.Op.gt]: 0 })
+          ]
+        }
+      }
     } else if (group === 'missing') {
       if (['asin', 'isbn', 'subtitle', 'publishedYear', 'description', 'publisher', 'language', 'cover'].includes(value)) {
         let key = value
@@ -294,6 +313,8 @@ module.exports = {
       return [[Sequelize.literal(`mediaProgresses.createdAt ${dir} NULLS LAST`)]]
     } else if (sortBy === 'progress.finishedAt') {
       return [[Sequelize.literal(`mediaProgresses.finishedAt ${dir} NULLS LAST`)]]
+    } else if (sortBy === 'media.metadata.language') {
+      return [[Sequelize.literal('`book`.`language` COLLATE NOCASE'), dir], getTitleOrder()]
     } else if (sortBy === 'random') {
       return [Database.sequelize.random()]
     }
