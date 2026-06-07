@@ -59,7 +59,7 @@ this server must surface that data and **never overwrite it**.
 
 - [x] **T4.1** Add `server/utils/ollama.js`: base URL + model from settings/env (`http://localhost:11434` default), request timeout, a JSON-mode prompt helper, and a `isReachable()` health check. Deps: none. Done when: a unit/manual call returns parsed JSON and fails gracefully (no throw) when Ollama is down.
 - [x] **T4.2** Add AI settings to `server/objects/settings/ServerSettings.js`: `aiEnabled`, `ollamaUrl`, `ollamaModel`, `suggestionRefreshHours`. Deps: none. Done when: settings persist + appear in API payload.
-- [ ] **T4.3** Add a client settings UI section for the T4.2 settings (under `client/pages/config/`). Deps: T4.2. Done when: fields read/write the settings.
+- [~] **T4.3** Add a client settings UI section for the T4.2 settings (under `client/pages/config/`). Deps: T4.2. Done when: fields read/write the settings.
 - [ ] **T4.4** Create a `Suggestion` model + migration (`server/models/Suggestion.js`): userId, type (`next-book`|`purchase`), libraryItemId (nullable for purchases), title/author/series fields, score, rationale, generatedAt. Deps: none. Done when: migration runs clean and the table exists.
 - [ ] **T4.5** Add a manual "refresh suggestions" API endpoint that (re)generates and caches suggestions for the user. Deps: T4.1, T4.4. Done when: hitting the endpoint populates/updates the Suggestion table.
 - [ ] **T4.6** Wire background generation: regenerate on library scan complete / new-book added and on the `suggestionRefreshHours` interval (reuse task/cron infra in `server/managers/`). Deps: T4.5. Done when: adding a book triggers a (debounced) regeneration.
