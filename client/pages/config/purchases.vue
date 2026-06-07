@@ -23,12 +23,17 @@
             <p v-if="item.rationale" class="text-xs text-white/60 italic mt-1">{{ item.rationale }}</p>
           </div>
 
-          <!-- Confidence pill -->
+          <!-- Confidence pill + outbound search links -->
           <div class="shrink-0 flex flex-col items-end gap-1">
             <div class="px-2 py-0.5 rounded text-xs font-mono" :class="confidenceClass(item.score)">
               {{ (item.score * 100).toFixed(0) }}%
             </div>
-            <!-- T6.5: outbound search link placeholder -->
+            <a :href="audibleUrl(item)" target="_blank" rel="noopener noreferrer" class="text-xs text-blue-400 hover:text-blue-300 hover:underline">
+              {{ $strings.LabelAIPurchaseAudible }}
+            </a>
+            <a :href="goodreadsUrl(item)" target="_blank" rel="noopener noreferrer" class="text-xs text-blue-400 hover:text-blue-300 hover:underline">
+              {{ $strings.LabelAIPurchaseGoodreads }}
+            </a>
           </div>
         </div>
       </div>
@@ -83,6 +88,16 @@ export default {
       if (score >= 0.85) return 'bg-success/30 text-success'
       if (score >= 0.6) return 'bg-yellow-500/30 text-yellow-400'
       return 'bg-white/10 text-white/50'
+    },
+    searchQuery(item) {
+      const q = item.author ? `${item.title} ${item.author}` : item.title
+      return encodeURIComponent(q)
+    },
+    audibleUrl(item) {
+      return `https://www.audible.com/search?keywords=${this.searchQuery(item)}`
+    },
+    goodreadsUrl(item) {
+      return `https://www.goodreads.com/search?q=${this.searchQuery(item)}`
     }
   }
 }
