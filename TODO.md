@@ -100,7 +100,7 @@ this server must surface that data and **never overwrite it**.
   > note: Added to book[] OR clause in libraryItemsBookFilters.search(): series-name via EXISTS subquery (bookSeries JOIN series), narrator via EXISTS+json_each subquery, language via Op.substring. asin+isbn were already present. narrators filter param already worked. No client changes needed — results surface in existing search UI book[] slot.
 - [x] **T7.3** Add structured filters/sorts useful at scale (backend). Deps: T7.1. Done when: new filter/sort params work via API.
   > note: (1) Sort by language: added media.metadata.language to getOrder() → book.language COLLATE NOCASE, secondary title. (2) has.asin/has.isbn/has.language/etc filter group: opposite of missing, checks NOT NULL AND ne ''. (3) Client: Language option added to bookItems in LibrarySortSelect.vue. narrators filter + missing.asin were already working.
-- [ ] **T7.4** Improve the client search/filter UX for large libraries. Deps: T7.3. Done when: filters are usable + responsive on a large library.
+- [~] **T7.4** Improve the client search/filter UX for large libraries. Deps: T7.3. Done when: filters are usable + responsive on a large library.
 
 ## Epic 8 — Housekeeping / quality
 
