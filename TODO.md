@@ -89,7 +89,7 @@ this server must surface that data and **never overwrite it**.
   > note: Fully satisfied by T6.2. replaceForUser(user.id,'purchase',rows) persists in generatePurchaseSuggestions(). GET /api/suggestions (registered in ApiRouter.js:361) returns {nextBook,purchase} split by type, ordered score DESC. No code change needed.
 - [x] **T6.4** Add a dedicated **Suggested Purchases** page/section in the client. Deps: T6.3. Done when: the page lists suggestions with series/why.
   > note: client/pages/config/purchases.vue — loads GET /api/suggestions on mount, shows purchase list with title/author/series/rationale/confidence badge. Refresh button calls POST /api/suggestions/refresh. Added to ConfigSideNav for both admin and non-admin users. 4 string keys in en-us.json. T6.5 outbound link placeholder left in template.
-- [ ] **T6.5** Optional: add outbound search links (Goodreads/Audible search URL) per suggestion. Deps: T6.4. Done when: each suggestion links out (no account integration).
+- [~] **T6.5** Optional: add outbound search links (Goodreads/Audible search URL) per suggestion. Deps: T6.4. Done when: each suggestion links out (no account integration).
 
 ## Epic 7 — Large-library searchability (1000+ books)
 
