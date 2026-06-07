@@ -114,7 +114,9 @@ function scoreSeries(items, progressByBookId, opts = {}) {
     author: book.author || null,
     seriesName: book.seriesName || null,
     seriesSequence: sequence || null,
-    score: Math.max(0, Math.min(1, score)),
+    // Raw score (may exceed 1.0) — used for ranking in scoreAllSeries;
+    // clamped to [0,1] there after deduplication and sorting.
+    score,
     signals,
     rationale: null
   }
@@ -149,7 +151,10 @@ function scoreAllSeries(seriesList, progressByBookId, opts = {}) {
     }
   }
 
-  return Object.values(best).sort((a, b) => b.score - a.score)
+  // Sort by raw score descending, then clamp to [0,1] for storage/display.
+  return Object.values(best)
+    .sort((a, b) => b.score - a.score)
+    .map((c) => ({ ...c, score: Math.max(0, Math.min(1, c.score)) }))
 }
 
 /**
