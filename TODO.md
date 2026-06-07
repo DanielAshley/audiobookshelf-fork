@@ -98,7 +98,7 @@ this server must surface that data and **never overwrite it**.
   > note: Key findings — search is 5 sequential full-table scans (leading-wildcard LIKE defeats all B-tree indexes); narrator/asin/isbn not available as library-items filters; no relevance ranking. 3 concrete T7.2 targets + 3 T7.3 targets identified. FTS5 noted as longer-term option.
 - [x] **T7.2** Extend search to match book-processor custom fields (`asin`, `narrator`, `series`). Deps: T7.1, T3.5. Done when: searching those fields returns matches.
   > note: Added to book[] OR clause in libraryItemsBookFilters.search(): series-name via EXISTS subquery (bookSeries JOIN series), narrator via EXISTS+json_each subquery, language via Op.substring. asin+isbn were already present. narrators filter param already worked. No client changes needed — results surface in existing search UI book[] slot.
-- [ ] **T7.3** Add structured filters/sorts useful at scale (backend). Deps: T7.1. Done when: new filter/sort params work via API.
+- [~] **T7.3** Add structured filters/sorts useful at scale (backend). Deps: T7.1. Done when: new filter/sort params work via API.
 - [ ] **T7.4** Improve the client search/filter UX for large libraries. Deps: T7.3. Done when: filters are usable + responsive on a large library.
 
 ## Epic 8 — Housekeeping / quality
