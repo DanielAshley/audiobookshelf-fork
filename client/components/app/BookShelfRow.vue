@@ -41,6 +41,13 @@
         </div>
       </div>
 
+      <!-- AI rationale strip — only shown for the ai-suggestions shelf -->
+      <div v-if="shelf.id === 'ai-suggestions' && aiRationales.length" class="w-full px-4e py-1e flex gap-4e overflow-x-hidden text-xs text-white/50 italic">
+        <template v-for="(entity, idx) in shelf.entities">
+          <span v-if="entity.aiRationale" :key="entity.id" class="shrink-0 max-w-56 truncate" :title="entity.aiRationale">{{ entity.aiRationale }}</span>
+        </template>
+      </div>
+
       <div class="bookshelfDividerCategorized h-6e w-full absolute top-0 left-0 right-0 z-20"></div>
     </div>
     <button v-show="canScrollLeft && !isScrolling" :aria-label="$strings.ButtonScrollLeft" class="hidden sm:flex absolute top-0 left-0 w-32 pr-8 bg-black book-shelf-arrow-left items-center justify-center cursor-pointer opacity-0 hover:opacity-100 z-40" @click="scrollLeft">
@@ -81,6 +88,10 @@ export default {
     },
     currentLibraryId() {
       return this.$store.state.libraries.currentLibraryId
+    },
+    aiRationales() {
+      if (this.shelf.id !== 'ai-suggestions') return []
+      return (this.shelf.entities || []).filter((e) => e.aiRationale)
     },
     isSelectionMode() {
       return this.$store.getters['globals/getIsBatchSelectingMediaItems']
