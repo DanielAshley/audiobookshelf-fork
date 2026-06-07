@@ -3,6 +3,7 @@ const Database = require('../Database')
 const { isBuiltinMetadataUpdaterDisabled } = require('../utils/metadataUpdaterConfig')
 const { promptJSON, isReachable, getConfig } = require('../utils/ollama')
 const { scoreAllSeries } = require('../utils/suggestionScorer')
+const { detectGaps } = require('../utils/seriesGapDetector')
 
 /**
  * Controller for AI suggestion endpoints.
@@ -178,6 +179,52 @@ class SuggestionController {
     }
 
     return scoreAllSeries(Object.values(seriesMap), progressByBookId)
+  }
+
+  /**
+   * Detect series gaps: series where the user finished the last owned book
+   * but the library has no next book (N+1 is missing → purchase candidate).
+   *
+   * @param {import('../models/User')} user
+   * @returns {Promise<import('../utils/seriesGapDetector').SeriesGap[]>}
+   */
+  static async detectSeriesGaps(user) {
+    // Load progress
+    const allProgress = await Database.mediaProgressModel.findAll({ where: { userId: user.id } })
+    const progressByBookId = {}
+    for (const mp of allProgress) {
+      progressByBookId[mp.mediaItemId] = { bookId: mp.mediaItemId, isFinished: !!mp.isFinished }
+    }
+
+    // Load all book library items with series data (reuse same query shape as scoreCandidates)
+    const libraryItems = await Database.libraryItemModel.findAll({
+      where: { mediaType: 'book' },
+      include: [
+        {
+          model: Database.bookModel,
+          include: [{ model: Database.bookSeriesModel, include: [{ model: Database.seriesModel }] }]
+        }
+      ]
+    })
+
+    // Build series list for detectGaps()
+    const seriesMap = {}
+    for (const li of libraryItems) {
+      const book = li.book
+      if (!book?.bookSeries?.length) continue
+      for (const bs of book.bookSeries) {
+        const key = bs.seriesId
+        if (!seriesMap[key]) seriesMap[key] = { seriesName: bs.series?.name || key, items: [] }
+        seriesMap[key].items.push({
+          bookId:    book.id,
+          bookTitle: book.title,
+          sequence:  bs.sequence || null,
+          seriesName: bs.series?.name || null
+        })
+      }
+    }
+
+    return detectGaps(Object.values(seriesMap), progressByBookId)
   }
 
   /**
