@@ -2,6 +2,7 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const { isBuiltinMetadataUpdaterDisabled } = require('../utils/metadataUpdaterConfig')
 const { promptJSON, isReachable, getConfig } = require('../utils/ollama')
+const { scoreAllSeries } = require('../utils/suggestionScorer')
 
 /**
  * Controller for AI suggestion endpoints.
@@ -125,11 +126,17 @@ class SuggestionController {
    * @returns {Promise<object[]>}
    */
   static async scoreCandidates(user) {
-    // Load all user media progress indexed by mediaItemId (bookId)
+    // Load all user media progress indexed by bookId
     const allProgress = await Database.mediaProgressModel.findAll({ where: { userId: user.id } })
     const progressByBookId = {}
     for (const mp of allProgress) {
-      progressByBookId[mp.mediaItemId] = mp
+      progressByBookId[mp.mediaItemId] = {
+        bookId:      mp.mediaItemId,
+        isFinished:  !!mp.isFinished,
+        progress:    mp.extraData?.progress ?? 0,
+        currentTime: mp.currentTime,
+        updatedAt:   mp.updatedAt ? new Date(mp.updatedAt).getTime() : null
+      }
     }
 
     // Load all book library items with series data
@@ -139,86 +146,38 @@ class SuggestionController {
         {
           model: Database.bookModel,
           include: [
-            {
-              model: Database.bookSeriesModel,
-              include: [{ model: Database.seriesModel }]
-            },
+            { model: Database.bookSeriesModel, include: [{ model: Database.seriesModel }] },
             { model: Database.bookAuthorModel, include: [{ model: Database.authorModel }] }
           ]
         }
       ]
     })
 
-    const now = Date.now()
-    const RECENT_MS = 30 * 24 * 60 * 60 * 1000 // 30 days
-
-    // Build series-progress map: seriesId → { finished: Set<bookId>, sequence sorted items }
+    // Build series list in the shape scoreAllSeries() expects
     const seriesMap = {}
     for (const li of libraryItems) {
       const book = li.book
       if (!book?.bookSeries?.length) continue
+      const authors = (book.bookAuthors || []).map((ba) => ba.author?.name).filter(Boolean)
       for (const bs of book.bookSeries) {
         if (!seriesMap[bs.seriesId]) seriesMap[bs.seriesId] = { items: [] }
-        seriesMap[bs.seriesId].items.push({ li, bs, book })
-      }
-    }
-    // Sort each series by sequence
-    for (const s of Object.values(seriesMap)) {
-      s.items.sort((a, b) => {
-        const seqA = parseFloat(a.bs.sequence) || 999
-        const seqB = parseFloat(b.bs.sequence) || 999
-        return seqA - seqB
-      })
-    }
-
-    const scored = {}
-
-    for (const [, series] of Object.entries(seriesMap)) {
-      let lastFinishedIdx = -1
-      // Find the last finished book in this series
-      for (let i = 0; i < series.items.length; i++) {
-        const mp = progressByBookId[series.items[i].book.id]
-        if (mp?.isFinished) lastFinishedIdx = i
-      }
-      if (lastFinishedIdx < 0) continue // no progress in series
-
-      // The next unread book after the last finished one is the candidate
-      const nextIdx = lastFinishedIdx + 1
-      if (nextIdx >= series.items.length) continue // completed the series
-
-      const { li, book, bs } = series.items[nextIdx]
-      const mp = progressByBookId[book.id]
-      const isAlreadyFinished = mp?.isFinished
-
-      if (isAlreadyFinished) continue // already done
-
-      let score = 0.8 // base: next in series
-      score += 0.5    // prior book confirmed finished
-
-      // Half-abandoned penalty
-      if (mp && !mp.isFinished) {
-        const prog = mp.progress || (mp.currentTime && book.duration ? mp.currentTime / book.duration : 0)
-        const recentlyActive = mp.updatedAt && now - new Date(mp.updatedAt).getTime() < RECENT_MS
-        if (prog > 0.1 && prog < 0.85 && !recentlyActive) {
-          score -= 0.4
-        }
-      }
-
-      if (!scored[li.id] || scored[li.id].score < score) {
-        const authors = (book.bookAuthors || []).map((ba) => ba.author?.name).filter(Boolean)
-        scored[li.id] = {
+        seriesMap[bs.seriesId].items.push({
           libraryItemId: li.id,
-          title: book.title,
-          author: authors.join(', ') || null,
-          seriesName: bs.series?.name || null,
-          seriesSequence: bs.sequence || null,
-          score: Math.max(0, Math.min(score, 1)),
-          rationale: null
-        }
+          sequence: bs.sequence || null,
+          book: {
+            id:             book.id,
+            title:          book.title,
+            author:         authors.join(', ') || null,
+            seriesName:     bs.series?.name || null,
+            seriesSequence: bs.sequence || null,
+            duration:       book.duration,
+            addedAt:        li.createdAt ? new Date(li.createdAt).getTime() : null
+          }
+        })
       }
     }
 
-    return Object.values(scored).sort((a, b) => b.score - a.score)
+    return scoreAllSeries(Object.values(seriesMap), progressByBookId)
   }
 
   /**
