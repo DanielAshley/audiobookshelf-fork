@@ -103,6 +103,23 @@ this server must surface that data and **never overwrite it**.
 - [x] **T7.4** Improve the client search/filter UX for large libraries. Deps: T7.3. Done when: filters are usable + responsive on a large library.
   > note: Added 'Has' filter group to LibraryFilterSelect.vue (mirrors 'Missing', uses T7.3 backend has.* filter group). Items: asin, isbn, cover, description, genres, language, narrators, publisher, subtitle, tags. Added LabelHas string key. Language sort already surfaced via T7.3. Epic 7 complete.
 
+## Epic 9 — Mark books as previously listened
+
+For a large library where hundreds of books were consumed in a different player, there is no
+existing listen history in ABS. These books need to be quickly flagged as finished so that:
+- They are excluded from "Continue Listening" and other in-progress shelves
+- The AI suggestion scorer counts them as finished (signals series-next + finished-prior)
+- They appear correctly in stats and "Listen Again" shelves
+
+The mechanism is `MediaProgress` with `isFinished=true, currentTime=duration`. The existing
+`PATCH /me/progress/batch/update` endpoint (`server/controllers/MeController.js:177`) already
+accepts an array of progress updates, so no new backend endpoint is needed.
+
+- [ ] **T9.1** Research-only: audit how `PATCH /me/progress/batch/update` works and what payload it expects. Confirm `isFinished=true, currentTime=book.duration` correctly marks a book finished and that it flows into the suggestion scorer's `progressByBookId`. Write a one-paragraph note in `docs/mark-listened-audit.md`. Deps: none. Done when: the doc exists and the payload shape is confirmed.
+- [ ] **T9.2** Add a **single-book "Mark as Previously Listened"** action to the book context menu (right-click / long-press card). Calls `PATCH /me/progress/:libraryItemId` with `{isFinished:true, currentTime:book.duration}`. Deps: T9.1. Done when: right-clicking a book card shows the option and the book appears finished afterward.
+- [ ] **T9.3** Add a **batch "Mark as Previously Listened"** action to the batch-select toolbar (`client/components/app/BookShelfToolbar.vue`). When triggered, calls `PATCH /me/progress/batch/update` for all selected items. Mirror the existing `mark-series-finished` action pattern (BookShelfToolbar.vue:133, BookShelfToolbar.vue:436). Deps: T9.1. Done when: selecting multiple books and using the batch action marks them all finished.
+- [ ] **T9.4** Add a **"Mark all filtered books as previously listened"** button to the bookshelf toolbar, visible only when a filter is active (e.g. `filter=has.asin` to mark all book-processor-matched books at once). Confirm with a dialog before proceeding (count of books to be marked). Deps: T9.3. Done when: the confirmation dialog shows the correct count and the bulk mark completes.
+
 ## Epic 8 — Housekeeping / quality
 
 - [ ] **T8.1** Add `scripts/README.md` (what each helper does + usage) and `scripts/requirements.txt` (mutagen, etc.). Deps: none. Done when: both exist and the requirements install.
