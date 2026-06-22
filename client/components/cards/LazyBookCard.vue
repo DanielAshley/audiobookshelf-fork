@@ -525,6 +525,12 @@ export default {
             text: this.itemIsFinished ? this.$strings.MessageMarkAsNotFinished : this.$strings.MessageMarkAsFinished
           }
         ]
+        if (!this.itemIsFinished) {
+          items.push({
+            func: 'markPreviouslyListened',
+            text: this.$strings.MessageMarkAsPreviouslyListened
+          })
+        }
         if (this.userCanUpdate) {
           items.push({
             func: 'openCollections',
@@ -755,6 +761,28 @@ export default {
           console.error('Failed', error)
           this.processing = false
           toast.error(updatePayload.isFinished ? this.$strings.ToastItemMarkedAsFinishedFailed : this.$strings.ToastItemMarkedAsNotFinishedFailed)
+        })
+    },
+    markPreviouslyListened() {
+      // Mark a book as fully listened outside the app: finished + play position at the end.
+      this.processing = true
+
+      const updatePayload = {
+        isFinished: true,
+        currentTime: this.media.duration || 0
+      }
+
+      const toast = this.$toast || this.$nuxt.$toast
+      const axios = this.$axios || this.$nuxt.$axios
+      axios
+        .$patch(`/api/me/progress/${this.libraryItemId}`, updatePayload)
+        .then(() => {
+          this.processing = false
+        })
+        .catch((error) => {
+          console.error('Failed', error)
+          this.processing = false
+          toast.error(this.$strings.ToastItemMarkedAsFinishedFailed)
         })
     },
     editPodcast() {

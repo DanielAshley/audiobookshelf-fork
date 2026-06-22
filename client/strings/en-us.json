@@ -855,6 +855,7 @@
   "MessageMarkAllEpisodesNotFinished": "Mark all episodes not finished",
   "MessageMarkAsFinished": "Mark as Finished",
   "MessageMarkAsNotFinished": "Mark as Not Finished",
+  "MessageMarkAsPreviouslyListened": "Mark as Previously Listened",
   "MessageMatchBooksDescription": "will attempt to match books in the library with a book from the selected search provider and fill in empty details and cover art. Does not overwrite details.",
   "MessageNoAudioTracks": "No audio tracks",
   "MessageNoAuthors": "No Authors",
