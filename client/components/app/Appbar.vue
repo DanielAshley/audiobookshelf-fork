@@ -159,14 +159,22 @@ export default {
       return location.protocol === 'https:' || process.env.NODE_ENV === 'development'
     },
     contextMenuItems() {
-      if (!this.userIsAdminOrUp) return []
+      const options = []
 
-      const options = [
-        {
-          text: this.$strings.ButtonQuickMatch,
-          action: 'quick-match'
-        }
-      ]
+      // Marking your own progress is a per-user action, not admin-gated.
+      if (this.isBookLibrary) {
+        options.push({
+          text: this.$strings.MessageMarkAsPreviouslyListened,
+          action: 'mark-previously-listened'
+        })
+      }
+
+      if (!this.userIsAdminOrUp) return options
+
+      options.push({
+        text: this.$strings.ButtonQuickMatch,
+        action: 'quick-match'
+      })
 
       if (!this.isPodcastLibrary && this.selectedMediaItemsArePlayable) {
         options.push({
@@ -225,6 +233,8 @@ export default {
         this.batchAutoMatchClick()
       } else if (action === 'rescan') {
         this.batchRescan()
+      } else if (action === 'mark-previously-listened') {
+        this.batchMarkPreviouslyListened()
       } else if (action === 'download') {
         this.batchDownload()
       }
@@ -327,6 +337,29 @@ export default {
         .catch((error) => {
           this.$toast.error(this.$strings.ToastBatchUpdateFailed)
           console.error('Failed to batch update read/not read', error)
+          this.$store.commit('setProcessingBatch', false)
+        })
+    },
+    batchMarkPreviouslyListened() {
+      this.$store.commit('setProcessingBatch', true)
+      const updateProgressPayloads = this.selectedMediaItems.map((item) => {
+        return {
+          libraryItemId: item.id,
+          isFinished: true,
+          currentTime: item.media?.duration || 0
+        }
+      })
+      this.$axios
+        .patch(`/api/me/progress/batch/update`, updateProgressPayloads)
+        .then(() => {
+          this.$toast.success(this.$strings.ToastBatchUpdateSuccess)
+          this.$store.commit('setProcessingBatch', false)
+          this.$store.commit('globals/resetSelectedMediaItems', [])
+          this.$eventBus.$emit('bookshelf_clear_selection')
+        })
+        .catch((error) => {
+          this.$toast.error(this.$strings.ToastBatchUpdateFailed)
+          console.error('Failed to batch mark previously listened', error)
           this.$store.commit('setProcessingBatch', false)
         })
     },
