@@ -68,7 +68,7 @@ Source: `audiobook_pipeline/metadata_apply.py:174,262`
 | `metadata.json` | Machine-readable JSON (see keys below) | Updated in `finalize()` |
 | `<Title> (<Year>) [<Series> <Num>] - cover.jpg` | JPEG cover image | `_convert_to_jpg()` + rename |
 
-### `metadata.json` keys (observed from `scripts/updated_audiobook_metadata.json`)
+### `metadata.json` keys (observed from the output of `scripts/audiobook_meta_scraper.py`)
 
 | Key | Type | Notes |
 |---|---|---|

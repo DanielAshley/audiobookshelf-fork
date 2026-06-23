@@ -124,7 +124,7 @@ accepts an array of progress updates, so no new backend endpoint is needed.
 ## Epic 8 — Housekeeping / quality
 
 - [x] **T8.1** Add `scripts/README.md` (what each helper does + usage) and `scripts/requirements.txt` (mutagen, etc.). Deps: none. Done when: both exist and the requirements install.
-- [~] **T8.2** Relocate or remove the one-off `scripts/updated_audiobook_metadata.json` sample. Deps: none. Done when: it's gone from `scripts/` (moved to a samples dir or deleted) and nothing references it.
+- [x] **T8.2** Relocate or remove the one-off `scripts/updated_audiobook_metadata.json` sample. Deps: none. Done when: it's gone from `scripts/` (moved to a samples dir or deleted) and nothing references it.
 - [ ] **T8.3** Add unit tests for disable-flag behavior (Match All blocked, cover search skipped, Quick Match still works). Deps: T1.2. Done when: tests pass in the existing test runner.
 - [ ] **T8.4** Add unit tests for the suggestion scorer. Deps: T5.1. Done when: tests cover positive/negative/half-abandoned cases and pass.
 - [ ] **T8.5** Harden `rebuild.sh` and `scripts/update-to-latest-release.sh` (set -euo pipefail, error checks). Deps: none. Done when: both fail fast on error and still run the happy path.
