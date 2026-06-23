@@ -25,7 +25,7 @@ class SuggestionController {
   /**
    * Middleware: require logged-in user.
    */
-  static middleware(req, res, next) {
+  middleware(req, res, next) {
     if (!req.user) return res.sendStatus(401)
     next()
   }
@@ -48,8 +48,8 @@ class SuggestionController {
 
     try {
       const [nextBook, purchase] = await Promise.all([
-        SuggestionController.generateNextBookSuggestions(user),
-        SuggestionController.generatePurchaseSuggestions(user)
+        this.generateNextBookSuggestions(user),
+        this.generatePurchaseSuggestions(user)
       ])
       res.json({
         nextBook: nextBook.map((s) => s.toJSON()),
@@ -92,9 +92,9 @@ class SuggestionController {
    * @param {import('../models/User')} user
    * @returns {Promise<import('../models/Suggestion')[]>}
    */
-  static async generateNextBookSuggestions(user) {
+  async generateNextBookSuggestions(user) {
     // ── Phase 1: collect candidate library items ──────────────────────────────
-    const candidates = await SuggestionController.scoreCandidates(user)
+    const candidates = await this.scoreCandidates(user)
 
     if (!candidates.length) {
       await Database.suggestionModel.replaceForUser(user.id, 'next-book', [])
@@ -104,7 +104,7 @@ class SuggestionController {
     // ── Phase 2: Ollama re-rank top candidates ────────────────────────────────
     const TOP_N = 20
     const top = candidates.slice(0, TOP_N)
-    const ranked = await SuggestionController.ollamaRerank(user, top)
+    const ranked = await this.ollamaRerank(user, top)
 
     // ── Persist ───────────────────────────────────────────────────────────────
     const rows = ranked.map((c) => ({
@@ -132,7 +132,7 @@ class SuggestionController {
    * @param {import('../models/User')} user
    * @returns {Promise<object[]>}
    */
-  static async scoreCandidates(user) {
+  async scoreCandidates(user) {
     // Load all user media progress indexed by bookId
     const allProgress = await Database.mediaProgressModel.findAll({ where: { userId: user.id } })
     const progressByBookId = {}
@@ -194,7 +194,7 @@ class SuggestionController {
    * @param {import('../models/User')} user
    * @returns {Promise<import('../utils/seriesGapDetector').SeriesGap[]>}
    */
-  static async detectSeriesGaps(user) {
+  async detectSeriesGaps(user) {
     // Load progress
     const allProgress = await Database.mediaProgressModel.findAll({ where: { userId: user.id } })
     const progressByBookId = {}
@@ -250,7 +250,7 @@ class SuggestionController {
    * @param {import('../models/User')} user
    * @returns {Promise<import('../models/Suggestion')[]>}
    */
-  static async generatePurchaseSuggestions(user) {
+  async generatePurchaseSuggestions(user) {
     // ── Collect owned titles for dedup ────────────────────────────────────────
     const allLibraryItems = await Database.libraryItemModel.findAll({
       where: { mediaType: 'book' },
@@ -263,7 +263,7 @@ class SuggestionController {
     const rows = []
 
     // ── Phase 1: series gaps ──────────────────────────────────────────────────
-    const gaps = await SuggestionController.detectSeriesGaps(user)
+    const gaps = await this.detectSeriesGaps(user)
     for (const gap of gaps) {
       rows.push({
         libraryItemId: null,
@@ -365,7 +365,7 @@ class SuggestionController {
    * @param {object[]} candidates — pre-sorted by deterministic score
    * @returns {Promise<object[]>}
    */
-  static async ollamaRerank(user, candidates) {
+  async ollamaRerank(user, candidates) {
     const { reachable } = await isReachable()
     if (!reachable) {
       Logger.debug('[SuggestionController] Ollama unreachable — using deterministic order without rationales')
