@@ -97,10 +97,14 @@ class SuggestionController {
   async getOllamaModels(req, res) {
     if (!req.user?.isAdminOrUp) return res.sendStatus(403)
     const url = typeof req.query.url === 'string' && req.query.url.trim() ? req.query.url.trim() : undefined
+    const target = url || getConfig().baseUrl
+    Logger.info(`[SuggestionController] Probing Ollama for models at "${target}" (requested by "${req.user.username}")`)
     const result = await listModels(url)
     if (!result.success) {
+      Logger.warn(`[SuggestionController] Ollama probe failed at "${target}": ${result.error}`)
       return res.status(502).json({ models: [], error: result.error || 'Ollama unreachable' })
     }
+    Logger.info(`[SuggestionController] Ollama probe at "${target}" returned ${result.models.length} model(s)`)
     res.json({ models: result.models })
   }
 
