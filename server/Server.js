@@ -39,6 +39,7 @@ const ApiCacheManager = require('./managers/ApiCacheManager')
 const BinaryManager = require('./managers/BinaryManager')
 const ShareManager = require('./managers/ShareManager')
 const LibraryScanner = require('./scanner/LibraryScanner')
+const { isBuiltinMetadataUpdaterDisabled } = require('./utils/metadataUpdaterConfig')
 
 //Import the main Passport and Express-Session library
 const passport = require('passport')
@@ -184,6 +185,19 @@ class Server {
         LibraryScanner.scanFilesChanged(pendingFileUpdates, pendingTask)
       })
     }
+
+    this.logFlagsSummary()
+  }
+
+  /**
+   * Log a one-line summary of the active AI + builtin-metadata-updater flags at
+   * boot, so the running configuration is visible without inspecting the DB.
+   */
+  logFlagsSummary() {
+    const ss = Database.serverSettings
+    const metadataUpdater = isBuiltinMetadataUpdaterDisabled() ? 'DISABLED' : 'enabled'
+    const ai = ss?.aiEnabled ? `enabled (model="${ss.ollamaModel || 'unset'}" @ ${ss.ollamaUrl}, refresh ${ss.suggestionRefreshHours}h)` : 'disabled'
+    Logger.info(`[Server] Flags: builtin metadata updater ${metadataUpdater} | AI suggestions ${ai}`)
   }
 
   /**
