@@ -491,42 +491,40 @@ class LibraryItem extends Model {
       }
       Logger.debug(`Loaded ${newestAuthorsPayload.authors.length} of ${newestAuthorsPayload.count} authors for "Newest Authors" in ${newestAuthorsResult.elapsedSeconds}s`)
 
-      // "AI Suggestions" shelf — reads from the Suggestion cache (populated by T4.5/T5.3)
+      // "Suggested Books" shelf — reads from the Suggestion cache (populated by T4.5/T5.3).
+      // When AI is enabled the shelf is ALWAYS included (T5.6): an empty entities array
+      // renders an empty-state row on the client rather than the shelf disappearing.
       try {
         const Database = require('../Database')
         if (Database.serverSettings?.aiEnabled && Database.suggestionModel) {
           const aiStart = Date.now()
           const suggestions = await Database.suggestionModel.findAll({
             where: { userId: user.id, type: 'next-book' },
-            order: [['score', 'DESC']],
+            order: [['score', 'DESC']], // highest → lowest, preserved left→right in the shelf
             limit: limit || 10
           })
 
-          if (suggestions.length) {
-            // Hydrate each suggestion into a full library item so the client renders it normally
-            const aiEntities = []
-            for (const sug of suggestions) {
-              if (!sug.libraryItemId) continue
-              const li = await LibraryItem.getExpandedById(sug.libraryItemId)
-              if (!li) continue
-              // Attach rationale as extraData so T5.5 can surface it in the UI
-              const liJson = li.toOldJSON ? li.toOldJSON() : li
-              liJson.aiRationale = sug.rationale || null
-              aiEntities.push(liJson)
-            }
-
-            if (aiEntities.length) {
-              shelves.push({
-                id: 'ai-suggestions',
-                label: 'Suggested For You',
-                labelStringKey: 'LabelAISuggestions',
-                type: 'book',
-                entities: aiEntities,
-                total: aiEntities.length
-              })
-            }
+          // Hydrate each suggestion into a full library item so the client renders it normally
+          const aiEntities = []
+          for (const sug of suggestions) {
+            if (!sug.libraryItemId) continue
+            const li = await LibraryItem.getExpandedById(sug.libraryItemId)
+            if (!li) continue
+            // Attach rationale as extraData so T5.5 can surface it in the UI
+            const liJson = li.toOldJSON ? li.toOldJSON() : li
+            liJson.aiRationale = sug.rationale || null
+            aiEntities.push(liJson)
           }
-          Logger.debug(`Loaded ${suggestions.length} AI suggestions in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`)
+
+          shelves.push({
+            id: 'ai-suggestions',
+            label: 'Suggested Books',
+            labelStringKey: 'LabelAISuggestions',
+            type: 'book',
+            entities: aiEntities,
+            total: aiEntities.length
+          })
+          Logger.info(`[LibraryItem] Suggested Books shelf: ${aiEntities.length} suggestion(s) loaded${aiEntities.length ? '' : ' (empty-state row shown)'} in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`)
         }
       } catch (aiErr) {
         Logger.warn('[LibraryItem] Failed to load AI suggestions shelf:', aiErr.message)

@@ -6,6 +6,8 @@
           <template v-for="(entity, index) in shelf.entities">
             <cards-lazy-book-card :key="entity.id" :ref="`shelf-book-${entity.id}`" :index="index" :book-mount="entity" :continue-listening-shelf="continueListeningShelf" class="relative mx-2e" @hook:updated="updatedBookCard" @select="selectItem" @edit="editItem" />
           </template>
+          <!-- Empty-state for the always-shown "Suggested Books" shelf (T5.6) -->
+          <p v-if="!shelf.entities.length && shelf.id === 'ai-suggestions'" class="text-sm text-white/50 italic px-2e py-12e">{{ $strings.MessageNoSuggestionsYet }}</p>
         </div>
         <div v-if="shelf.type === 'episode'" class="flex items-center">
           <template v-for="(entity, index) in shelf.entities">
