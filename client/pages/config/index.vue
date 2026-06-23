@@ -125,7 +125,7 @@
               <p class="text-xs ml-1 text-white/60 mt-0.5">{{ $strings.LabelAIOllamaUrlHelp }}</p>
             </div>
             <div class="py-1">
-              <ui-text-input-with-label v-model="newServerSettings.ollamaModel" :disabled="updatingServerSettings" :label="$strings.LabelAIOllamaModel" @blur="updateSettingsKey('ollamaModel', newServerSettings.ollamaModel)" />
+              <ui-input-dropdown :value="newServerSettings.ollamaModel" :items="ollamaModels" :disabled="updatingServerSettings" :label="$strings.LabelAIOllamaModel" show-all-when-empty @input="onOllamaModelChange" />
               <p class="text-xs ml-1 text-white/60 mt-0.5">{{ $strings.LabelAIOllamaModelHelp }}</p>
             </div>
             <div class="py-1 max-w-36">
@@ -391,17 +391,19 @@ export default {
         [key]: val
       })
     },
-    async onOllamaUrlBlur() {
-      // Preserve the existing save-on-blur behaviour first
+    onOllamaUrlBlur() {
+      // Preserve the existing save-on-blur behaviour, then probe for models.
       this.updateSettingsKey('ollamaUrl', this.newServerSettings.ollamaUrl)
-
-      const url = (this.newServerSettings.ollamaUrl || '').trim()
+      this.loadOllamaModels((this.newServerSettings.ollamaUrl || '').trim())
+    },
+    async loadOllamaModels(url) {
+      // Probe the Ollama server for its model list; drives the URL-valid indicator
+      // (T4.7) and populates the model dropdown (T4.8).
       if (!url) {
         this.ollamaUrlStatus = null
         this.ollamaModels = []
         return
       }
-
       this.ollamaUrlStatus = 'checking'
       this.ollamaUrlStatusMsg = ''
       try {
@@ -415,6 +417,10 @@ export default {
         this.ollamaUrlStatus = 'invalid'
         this.ollamaUrlStatusMsg = error?.response?.data?.error || 'Ollama unreachable'
       }
+    },
+    onOllamaModelChange(val) {
+      this.newServerSettings.ollamaModel = val
+      this.updateSettingsKey('ollamaModel', val)
     },
     updateServerSettings(payload) {
       this.updatingServerSettings = true
@@ -442,6 +448,12 @@ export default {
 
       this.homepageUseBookshelfView = this.newServerSettings.homeBookshelfView != this.$constants.BookshelfView.DETAIL
       this.useBookshelfView = this.newServerSettings.bookshelfView != this.$constants.BookshelfView.DETAIL
+
+      // Pre-populate the Ollama model dropdown for a returning user who already has
+      // AI enabled with a saved URL (so the dropdown isn't empty until they re-blur the URL).
+      if (this.newServerSettings.aiEnabled && this.newServerSettings.ollamaUrl) {
+        this.loadOllamaModels(this.newServerSettings.ollamaUrl)
+      }
     },
     purgeCache() {
       this.showConfirmPurgeCache = true

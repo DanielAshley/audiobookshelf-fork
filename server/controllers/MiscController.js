@@ -150,6 +150,14 @@ class MiscController {
     if (madeUpdates) {
       await Database.updateServerSettings()
 
+      // Surface AI config changes in the built-in logger (T4.7/T4.8) so the active
+      // Ollama URL / model / enabled state is visible without inspecting the DB.
+      for (const key of ['aiEnabled', 'ollamaUrl', 'ollamaModel']) {
+        if (key in settingsUpdate) {
+          Logger.info(`[MiscController] AI setting "${key}" set to ${JSON.stringify(settingsUpdate[key])}`)
+        }
+      }
+
       // If backup schedule is updated - update backup manager
       if (settingsUpdate.backupSchedule !== undefined) {
         this.backupManager.updateCronSchedule()
