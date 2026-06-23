@@ -116,7 +116,12 @@
 
           <div v-if="newServerSettings.aiEnabled" class="ml-2 space-y-2 pb-2">
             <div class="py-1">
-              <ui-text-input-with-label v-model="newServerSettings.ollamaUrl" :disabled="updatingServerSettings" :label="$strings.LabelAIOllamaUrl" @blur="updateSettingsKey('ollamaUrl', newServerSettings.ollamaUrl)" />
+              <div class="flex items-end">
+                <ui-text-input-with-label class="grow" v-model="newServerSettings.ollamaUrl" :disabled="updatingServerSettings" :label="$strings.LabelAIOllamaUrl" @blur="onOllamaUrlBlur" />
+                <span v-if="ollamaUrlStatus === 'checking'" class="material-symbols text-xl text-white/60 ml-2 mb-1 animate-spin">progress_activity</span>
+                <span v-else-if="ollamaUrlStatus === 'valid'" class="material-symbols text-xl text-green-500 ml-2 mb-1" :title="ollamaUrlStatusMsg">check_circle</span>
+                <span v-else-if="ollamaUrlStatus === 'invalid'" class="material-symbols text-xl text-red-500 ml-2 mb-1" :title="ollamaUrlStatusMsg">cancel</span>
+              </div>
               <p class="text-xs ml-1 text-white/60 mt-0.5">{{ $strings.LabelAIOllamaUrlHelp }}</p>
             </div>
             <div class="py-1">
@@ -271,7 +276,10 @@ export default {
       hasPrefixesChanged: false,
       newServerSettings: {},
       showConfirmPurgeCache: false,
-      savingPrefixes: false
+      savingPrefixes: false,
+      ollamaUrlStatus: null, // null | 'checking' | 'valid' | 'invalid'
+      ollamaUrlStatusMsg: '',
+      ollamaModels: [] // populated by the URL probe; reused by the model dropdown (T4.8)
     }
   },
   watch: {
@@ -382,6 +390,31 @@ export default {
       this.updateServerSettings({
         [key]: val
       })
+    },
+    async onOllamaUrlBlur() {
+      // Preserve the existing save-on-blur behaviour first
+      this.updateSettingsKey('ollamaUrl', this.newServerSettings.ollamaUrl)
+
+      const url = (this.newServerSettings.ollamaUrl || '').trim()
+      if (!url) {
+        this.ollamaUrlStatus = null
+        this.ollamaModels = []
+        return
+      }
+
+      this.ollamaUrlStatus = 'checking'
+      this.ollamaUrlStatusMsg = ''
+      try {
+        const res = await this.$axios.$get(`/api/ollama/models?url=${encodeURIComponent(url)}`)
+        const models = res?.models || []
+        this.ollamaModels = models
+        this.ollamaUrlStatus = 'valid'
+        this.ollamaUrlStatusMsg = `${models.length} model${models.length === 1 ? '' : 's'} found`
+      } catch (error) {
+        this.ollamaModels = []
+        this.ollamaUrlStatus = 'invalid'
+        this.ollamaUrlStatusMsg = error?.response?.data?.error || 'Ollama unreachable'
+      }
     },
     updateServerSettings(payload) {
       this.updatingServerSettings = true

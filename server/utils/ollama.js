@@ -62,6 +62,25 @@ async function isReachable() {
 }
 
 /**
+ * Fetch the list of model names from an Ollama server.
+ * Never throws — returns { success, models, error }. Used by the settings UI to
+ * validate the URL (T4.7) and populate the model dropdown (T4.8).
+ *
+ * @param {string} [baseUrl] - Override the configured URL (e.g. the value being edited)
+ * @returns {Promise<{ success: boolean, models: string[], error: string|null }>}
+ */
+async function listModels(baseUrl) {
+  const url = (baseUrl || getConfig().baseUrl || DEFAULT_BASE_URL).replace(/\/$/, '')
+  try {
+    const response = await axios.get(`${url}/api/tags`, { timeout: 5000 })
+    const models = (response.data?.models || []).map((m) => m.name).filter(Boolean)
+    return { success: true, models, error: null }
+  } catch (err) {
+    return { success: false, models: [], error: err.message }
+  }
+}
+
+/**
  * Send a prompt to Ollama and return parsed JSON.
  * Uses the /api/generate endpoint with format:"json" for reliable JSON output.
  *
@@ -124,4 +143,4 @@ async function promptJSON(prompt, options = {}) {
   }
 }
 
-module.exports = { getConfig, isReachable, promptJSON }
+module.exports = { getConfig, isReachable, listModels, promptJSON }

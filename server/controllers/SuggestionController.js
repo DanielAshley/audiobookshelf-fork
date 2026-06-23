@@ -1,7 +1,7 @@
 const Logger = require('../Logger')
 const Database = require('../Database')
 const { isBuiltinMetadataUpdaterDisabled } = require('../utils/metadataUpdaterConfig')
-const { promptJSON, isReachable, getConfig } = require('../utils/ollama')
+const { promptJSON, isReachable, getConfig, listModels } = require('../utils/ollama')
 const { scoreAllSeries } = require('../utils/suggestionScorer')
 const { detectGaps } = require('../utils/seriesGapDetector')
 
@@ -82,6 +82,26 @@ class SuggestionController {
       Logger.error(`[SuggestionController] getSuggestions failed for user "${user.username}":`, error)
       res.status(500).json({ error: 'Failed to fetch suggestions' })
     }
+  }
+
+  /**
+   * GET /api/ollama/models
+   * Probe an Ollama server and return its model list. Admin only. Used by the AI
+   * settings UI to validate the URL (green check / red X, T4.7) and to populate the
+   * model dropdown (T4.8). Accepts an optional `?url=` to test the value being
+   * edited before it is saved; otherwise uses the configured URL.
+   *
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   */
+  async getOllamaModels(req, res) {
+    if (!req.user?.isAdminOrUp) return res.sendStatus(403)
+    const url = typeof req.query.url === 'string' && req.query.url.trim() ? req.query.url.trim() : undefined
+    const result = await listModels(url)
+    if (!result.success) {
+      return res.status(502).json({ models: [], error: result.error || 'Ollama unreachable' })
+    }
+    res.json({ models: result.models })
   }
 
   /**

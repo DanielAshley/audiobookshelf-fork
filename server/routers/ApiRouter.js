@@ -359,6 +359,7 @@ class ApiRouter {
     // AI Suggestions
     this.router.post('/suggestions/refresh', SuggestionController.middleware.bind(this), SuggestionController.refreshSuggestions.bind(SuggestionController))
     this.router.get('/suggestions', SuggestionController.middleware.bind(this), SuggestionController.getSuggestions.bind(SuggestionController))
+    this.router.get('/ollama/models', SuggestionController.middleware.bind(this), SuggestionController.getOllamaModels.bind(SuggestionController))
   }
 
   //
