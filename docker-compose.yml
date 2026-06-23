@@ -62,8 +62,10 @@ services:
     user: "1001:1001"
 
     # Healthcheck (optional but recommended)
+    # Uses node (always present in the image) instead of curl (not installed), and
+    # hits /healthcheck — the actual ABS endpoint (/health does not exist).
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:80/health"]
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:80/healthcheck',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 3
