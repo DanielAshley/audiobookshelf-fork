@@ -41,7 +41,16 @@ set -euo pipefail
 
 DRY_RUN=false
 YES=false
-REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || echo ".")"
+
+# Fail fast (with a clear message) rather than masking a non-repo dir as "."
+if ! command -v git >/dev/null 2>&1; then
+    echo "ERROR: 'git' is not installed or not on PATH." >&2
+    exit 1
+fi
+if ! REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+    echo "ERROR: not inside a git repository." >&2
+    exit 1
+fi
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
