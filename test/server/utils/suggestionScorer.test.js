@@ -1,0 +1,171 @@
+const chai = require('chai')
+const expect = chai.expect
+
+const { scoreSeries, scoreAllSeries, computeProgress } = require('../../../server/utils/suggestionScorer')
+
+// Fixed clock so "recently active" / "new book" windows are deterministic.
+const NOW = 1_700_000_000_000
+const DAY = 24 * 60 * 60 * 1000
+const OPTS = { nowMs: NOW, recentMs: 30 * DAY }
+
+function book(id, overrides = {}) {
+  return { id, title: `Book ${id}`, author: 'Author', seriesName: 'Series', ...overrides }
+}
+
+function item(id, sequence, overrides = {}) {
+  return { book: book(id, overrides), sequence: String(sequence), libraryItemId: `li-${id}` }
+}
+
+// A 3-book series: ids b1, b2, b3 at sequence 1, 2, 3
+function series() {
+  return [item('b1', 1), item('b2', 2), item('b3', 3)]
+}
+
+describe('suggestionScorer', () => {
+  describe('scoreSeries', () => {
+    it('returns null when the series has no progress at all', () => {
+      expect(scoreSeries(series(), {}, OPTS)).to.equal(null)
+    })
+
+    it('returns null when the series is already completed (last book finished)', () => {
+      const progress = {
+        b1: { bookId: 'b1', isFinished: true },
+        b2: { bookId: 'b2', isFinished: true },
+        b3: { bookId: 'b3', isFinished: true }
+      }
+      expect(scoreSeries(series(), progress, OPTS)).to.equal(null)
+    })
+
+    it('picks the book after the LAST finished one when several are finished', () => {
+      const progress = {
+        b1: { bookId: 'b1', isFinished: true },
+        b2: { bookId: 'b2', isFinished: true }
+      }
+      const c = scoreSeries(series(), progress, OPTS)
+      expect(c.bookId).to.equal('b3')
+    })
+
+    it('POSITIVE: scores series-next + finished-prior for the next unread book', () => {
+      const progress = { b1: { bookId: 'b1', isFinished: true } }
+      const c = scoreSeries(series(), progress, OPTS)
+      expect(c).to.not.equal(null)
+      expect(c.bookId).to.equal('b2')
+      expect(c.libraryItemId).to.equal('li-b2')
+      expect(c.score).to.be.closeTo(1.3, 1e-9) // 0.80 + 0.50
+      expect(c.signals).to.include('series-next(+0.80)')
+      expect(c.signals).to.include('finished-prior(+0.50)')
+      expect(c.rationale).to.equal(null)
+    })
+
+    it('applies the new-book boost when the candidate was recently added', () => {
+      const items = [item('b1', 1), item('b2', 2, { addedAt: NOW - 5 * DAY }), item('b3', 3)]
+      const progress = { b1: { bookId: 'b1', isFinished: true } }
+      const c = scoreSeries(items, progress, OPTS)
+      expect(c.score).to.be.closeTo(1.5, 1e-9) // 0.80 + 0.50 + 0.20
+      expect(c.signals).to.include('new-book(+0.20)')
+    })
+
+    it('does NOT apply the new-book boost for an old addedAt', () => {
+      const items = [item('b1', 1), item('b2', 2, { addedAt: NOW - 200 * DAY }), item('b3', 3)]
+      const progress = { b1: { bookId: 'b1', isFinished: true } }
+      const c = scoreSeries(items, progress, OPTS)
+      expect(c.score).to.be.closeTo(1.3, 1e-9)
+      expect(c.signals.some((s) => s.startsWith('new-book'))).to.equal(false)
+    })
+
+    it('HALF-ABANDONED: penalizes a candidate stuck at 10-85% and not recently active', () => {
+      const progress = {
+        b1: { bookId: 'b1', isFinished: true },
+        b2: { bookId: 'b2', isFinished: false, progress: 0.5, updatedAt: NOW - 200 * DAY }
+      }
+      const c = scoreSeries(series(), progress, OPTS)
+      expect(c.score).to.be.closeTo(0.9, 1e-9) // 0.80 + 0.50 - 0.40
+      expect(c.signals.some((s) => s.startsWith('half-abandoned'))).to.equal(true)
+    })
+
+    it('does NOT penalize when the candidate was recently active', () => {
+      const progress = {
+        b1: { bookId: 'b1', isFinished: true },
+        b2: { bookId: 'b2', isFinished: false, progress: 0.5, updatedAt: NOW - 2 * DAY }
+      }
+      const c = scoreSeries(series(), progress, OPTS)
+      expect(c.score).to.be.closeTo(1.3, 1e-9)
+      expect(c.signals.some((s) => s.startsWith('half-abandoned'))).to.equal(false)
+    })
+
+    it('does NOT penalize progress at the boundaries (<=10% or >=85%)', () => {
+      for (const prog of [0.1, 0.85, 0.05, 0.95]) {
+        const progress = {
+          b1: { bookId: 'b1', isFinished: true },
+          b2: { bookId: 'b2', isFinished: false, progress: prog, updatedAt: NOW - 200 * DAY }
+        }
+        const c = scoreSeries(series(), progress, OPTS)
+        expect(c.signals.some((s) => s.startsWith('half-abandoned')), `progress=${prog}`).to.equal(false)
+      }
+    })
+  })
+
+  describe('scoreAllSeries', () => {
+    it('sorts items by sequence before scoring (handles unsorted input)', () => {
+      // Pass the series reversed; b1 finished should still yield b2 as the candidate
+      const unsorted = [item('b3', 3), item('b1', 1), item('b2', 2)]
+      const progress = { b1: { bookId: 'b1', isFinished: true } }
+      const out = scoreAllSeries([{ items: unsorted }], progress, OPTS)
+      expect(out).to.have.lengthOf(1)
+      expect(out[0].bookId).to.equal('b2')
+    })
+
+    it('clamps the stored score to [0,1] and sorts candidates by score descending', () => {
+      // Series A: candidate b2 raw 1.3 ; Series B (different book) raw 0.9 (half-abandoned)
+      const seriesA = { items: series() }
+      const seriesB = {
+        items: [item('c1', 1), item('c2', 2), item('c3', 3)]
+      }
+      const progress = {
+        b1: { bookId: 'b1', isFinished: true },
+        c1: { bookId: 'c1', isFinished: true },
+        c2: { bookId: 'c2', isFinished: false, progress: 0.5, updatedAt: NOW - 200 * DAY }
+      }
+      const out = scoreAllSeries([seriesA, seriesB], progress, OPTS)
+      expect(out).to.have.lengthOf(2)
+      // Highest first; b2 (1.3 -> clamped 1.0) before c2 (0.9)
+      expect(out[0].bookId).to.equal('b2')
+      expect(out[0].score).to.equal(1) // clamped from 1.3
+      expect(out[1].bookId).to.equal('c2')
+      expect(out[1].score).to.be.closeTo(0.9, 1e-9)
+    })
+
+    it('deduplicates a shared candidate, keeping the highest score', () => {
+      // Same libraryItemId (li-b2) reachable from two series; one path gets the
+      // new-book boost (1.5), the other does not (1.3) -> keep 1.5 (clamped to 1.0)
+      const plain = { items: series() }
+      const boosted = { items: [item('b1', 1), item('b2', 2, { addedAt: NOW - 1 * DAY }), item('b3', 3)] }
+      const progress = { b1: { bookId: 'b1', isFinished: true } }
+      const out = scoreAllSeries([plain, boosted], progress, OPTS)
+      expect(out).to.have.lengthOf(1)
+      expect(out[0].libraryItemId).to.equal('li-b2')
+      expect(out[0].score).to.equal(1) // 1.5 raw kept over 1.3, clamped to 1.0
+    })
+
+    it('skips series that produce no candidate', () => {
+      const noProgress = { items: series() }
+      const out = scoreAllSeries([noProgress], {}, OPTS)
+      expect(out).to.have.lengthOf(0)
+    })
+  })
+
+  describe('computeProgress', () => {
+    it('prefers the precomputed progress fraction', () => {
+      expect(computeProgress({ progress: 0.42, currentTime: 10 }, { duration: 100 })).to.equal(0.42)
+    })
+
+    it('falls back to currentTime / duration when progress is absent', () => {
+      expect(computeProgress({ currentTime: 30 }, { duration: 120 })).to.equal(0.25)
+    })
+
+    it('returns 0 when neither progress nor currentTime/duration is usable', () => {
+      expect(computeProgress({}, {})).to.equal(0)
+      expect(computeProgress({ progress: 0 }, {})).to.equal(0)
+    })
+  })
+})
