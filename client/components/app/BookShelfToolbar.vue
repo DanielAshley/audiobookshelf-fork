@@ -74,6 +74,9 @@
         <!-- issues page remove all button -->
         <ui-btn v-if="isIssuesFilter && userCanDelete && !isBatchSelecting" :loading="processingIssues" color="bg-error" small class="ml-4" @click="removeAllIssues">{{ $strings.ButtonRemoveAll }} {{ $formatNumber(numShowing) }} {{ entityName }}</ui-btn>
 
+        <!-- mark all filtered books as previously listened (only when a filter is active) -->
+        <ui-btn v-if="canMarkAllFiltered" :loading="processingFiltered" color="bg-primary" small class="ml-4" @click="markAllFilteredPreviouslyListened">{{ $strings.ButtonMarkAllAsPreviouslyListened }}</ui-btn>
+
         <ui-context-menu-dropdown v-if="contextMenuItems.length" :items="contextMenuItems" :menu-width="110" class="ml-2" @action="contextMenuAction" />
       </template>
       <!-- search page -->
@@ -120,7 +123,8 @@ export default {
       totalEntities: 0,
       processingSeries: false,
       processingIssues: false,
-      processingAuthors: false
+      processingAuthors: false,
+      processingFiltered: false
     }
   },
   computed: {
@@ -303,6 +307,12 @@ export default {
     },
     filterBy() {
       return this.$store.getters['user/getUserSetting']('filterBy')
+    },
+    isFilterActive() {
+      return !!this.filterBy && this.filterBy !== 'all'
+    },
+    canMarkAllFiltered() {
+      return this.isLibraryPage && this.isBookLibrary && !this.isBatchSelecting && this.isFilterActive
     },
     isIssuesFilter() {
       return this.filterBy === 'issues' && this.$route.query.filter === 'issues'
@@ -561,6 +571,65 @@ export default {
                 this.processingSeries = false
               })
           }
+        },
+        type: 'yesNo'
+      }
+      this.$store.commit('globals/setConfirmPrompt', payload)
+    },
+    async markAllFilteredPreviouslyListened() {
+      // Fetch the full set of books matching the active filter (uncollapsed, no
+      // limit) so the confirmation count and the books actually marked match
+      // exactly. minified payload still carries id + media.duration.
+      this.processingFiltered = true
+      const params = new URLSearchParams()
+      params.set('filter', this.filterBy)
+      params.set('limit', 0)
+      params.set('minified', 1)
+
+      let items = []
+      try {
+        const response = await this.$axios.$get(`/api/libraries/${this.currentLibraryId}/items?${params.toString()}`)
+        items = response.results || []
+      } catch (error) {
+        console.error('Failed to fetch filtered items', error)
+        this.$toast.error(this.$strings.ToastFailedToLoadData)
+        this.processingFiltered = false
+        return
+      }
+
+      if (!items.length) {
+        this.$toast.info(this.$strings.MessageNoItems)
+        this.processingFiltered = false
+        return
+      }
+
+      const payload = {
+        message: this.$getString('MessageConfirmMarkAllAsPreviouslyListened', [items.length]),
+        callback: (confirmed) => {
+          if (!confirmed) {
+            this.processingFiltered = false
+            return
+          }
+          const updateProgressPayloads = items.map((item) => {
+            return {
+              libraryItemId: item.id,
+              isFinished: true,
+              currentTime: item.media?.duration || 0
+            }
+          })
+          this.$axios
+            .patch(`/api/me/progress/batch/update`, updateProgressPayloads)
+            .then(() => {
+              this.$toast.success(this.$strings.ToastBatchUpdateSuccess)
+              this.$store.dispatch('libraries/fetch', this.currentLibraryId)
+            })
+            .catch((error) => {
+              this.$toast.error(this.$strings.ToastBatchUpdateFailed)
+              console.error('Failed to batch mark filtered books previously listened', error)
+            })
+            .finally(() => {
+              this.processingFiltered = false
+            })
         },
         type: 'yesNo'
       }
