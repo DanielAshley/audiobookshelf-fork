@@ -162,6 +162,11 @@ class Database {
     return this.models.suggestion
   }
 
+  /** @type {typeof import('./models/ReprocessJob')} */
+  get reprocessJobModel() {
+    return this.models.reprocessJob
+  }
+
   /** @type {typeof import('./models/Device')} */
   get deviceModel() {
     return this.models.device
@@ -351,6 +356,7 @@ class Database {
     require('./models/CustomMetadataProvider').init(this.sequelize)
     require('./models/MediaItemShare').init(this.sequelize)
     require('./models/Suggestion').init(this.sequelize)
+    require('./models/ReprocessJob').init(this.sequelize)
 
     return this.sequelize.sync({ force, alter: false })
   }

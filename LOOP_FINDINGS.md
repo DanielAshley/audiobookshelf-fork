@@ -15,3 +15,7 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 - [question] `OLLAMA_MODEL` set to `qwen3.5:9b` (confirmed installed on the box). The home_website book-processor uses `qwen3:8b`, which is NOT installed — confirm the intended pipeline model.
 - [note] The ABS service now also mounts `./book-processor-handoff:/book-processor-handoff` (for T11.4). ABS was not recreated this fire, so it'll pick that up on its next `up` (e.g. the epic-end restore).
 - [note] Three book-processor watchers now run concurrently (abs-book-processor, home_website-book-processor, book-processor repo's own). Idle is fine; watch host resources if several process at once.
+
+### T11.3 (2026-06-24)
+- [note] The `reprocessJobs` table is created by `sequelize.sync({alter:false})` from the model on boot — confirmed (MigrationManager logged "Database is already up to date" because server version 2.35.0 < migration 2.35.2). The `v2.35.2-create-reprocess-jobs-table.js` migration is idempotent parity/future-proofing (runs once the server version exceeds 2.35.1). Same situation as the suggestions table.
+- [note] `ReprocessJob` has no Sequelize associations (userId/old/newLibraryItemId are plain UUIDs), matching the Suggestion model — keeps job rows decoupled from library-item deletion (no cascade surprises during the delete+recreate in T11.7); lifecycle is managed explicitly by T11.6/T11.7.
