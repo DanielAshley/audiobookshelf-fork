@@ -46,3 +46,7 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 ### T11.11 (2026-06-24)
 - [note] Mounted `./book-processor-state:/app/state` on abs-book-processor (the image sets `HF_HOME=/app/state/.cache`). Verified persistence by writing a sentinel into `/app/state` and confirming it survived `docker compose up -d --force-recreate`. The faster-whisper `medium` model will download once into this host volume and persist — didn't download the full ~1.5GB model (unnecessary to prove the persistence mechanism the Done-when asks for).
 - [follow-up] `book-processor-state` is `chmod 777` for now (same as the handoff dirs) — tighten ownership to 1001:1001 later (tracked alongside the T11.2 permissions follow-up).
+
+### T11.12 (2026-06-24)
+- [verified] Staging now strips book-processor sidecars (`metadata.json`, `metadata.txt`, `*processing_log*`) from the copy in `/book-processor-handoff/new/`. Confirmed live: a staged book contained only the `.m4b` + `cover.png` + `.abs-item-id` — no sidecars. This resolves the T11.6 issue where the pipeline used the stale `metadata.json` as an override instead of re-identifying.
+- [note] Restricted to book-processor sidecars; ABS's own sidecars (metadata.abs/desc.txt/reader.txt) are intentionally left intact. **T11.7 is now unblocked.**

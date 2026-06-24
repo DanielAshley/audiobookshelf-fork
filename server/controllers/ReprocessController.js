@@ -59,6 +59,9 @@ class ReprocessController {
       } else {
         await fs.copy(srcPath, destDir)
       }
+      // Strip prior book-processor sidecars from the staged copy so the pipeline
+      // re-identifies from scratch instead of reusing stale metadata (T11.12).
+      await this.stripPriorSidecars(destDir)
       // Stamp the ABS item id so the corrected output can be correlated back
       // (defense-in-depth; serialization is the primary correlation — see T11.1).
       await fs.writeFile(Path.join(destDir, '.abs-item-id'), libraryItem.id)
@@ -84,6 +87,29 @@ class ReprocessController {
     Logger.info(`[ReprocessController] Reprocess queued for "${libraryItem.media?.title || libraryItem.id}" (job ${job.id}) — staged to ${destDir}`)
     SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id })
     res.json({ job })
+  }
+
+  /**
+   * Remove prior book-processor sidecars from a staged copy (keeps audio + cover).
+   * The pipeline treats an existing metadata.json as an override, which would make
+   * a re-process reuse the (possibly wrong) metadata — so strip it before handoff.
+   *
+   * @param {string} dir
+   */
+  async stripPriorSidecars(dir) {
+    // book-processor sidecars only — leave ABS's own files (metadata.abs/desc.txt/…) alone
+    const SIDECAR_NAMES = new Set(['metadata.json', 'metadata.txt'])
+    try {
+      const entries = await fs.readdir(dir)
+      for (const name of entries) {
+        const lower = name.toLowerCase()
+        if (SIDECAR_NAMES.has(lower) || lower.includes('processing_log')) {
+          await fs.remove(Path.join(dir, name)).catch(() => {})
+        }
+      }
+    } catch (error) {
+      Logger.warn(`[ReprocessController] Failed to strip prior sidecars in ${dir}: ${error.message}`)
+    }
   }
 
   /**
