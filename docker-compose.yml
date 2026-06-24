@@ -131,6 +131,9 @@ services:
       - ./book-processor-handoff/trash:/app/trash
       - ./book-processor-handoff/.auto-m4b-work:/app/.auto-m4b-work
       - ./book-processor-handoff/audiobooks.log:/app/audiobooks.log
+      # Persist the Whisper/HF model cache (HF_HOME=/app/state/.cache) so the
+      # faster-whisper 'medium' model downloads once and survives recreation (T11.11)
+      - ./book-processor-state:/app/state
       # Read-only access to the ABS library (source of the book being reprocessed)
       - /mnt/hdd3/test/website/audiobooks:/abs-library:ro
     healthcheck:
