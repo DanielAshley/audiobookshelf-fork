@@ -46,11 +46,17 @@ Use the task's **Done when:** line as the bar. **If verification fails, the task
 If the task is **done and verified**:
 1. Change its `[~]` (or `[ ]`) to `[x]` in `TODO.md`. Add a short `> note:` line under it only if there's
    something the next fire needs to know.
-2. Commit everything for this task together. Message format:
+2. **Record follow-ups.** Append a dated `### <task-id>` entry to `LOOP_FINDINGS.md` (repo root) listing any
+   follow-on work, issues, open questions, or risks you noticed while doing this task — one bullet each,
+   prefixed `[follow-up]` / `[issue]` / `[question]` / `[risk]`. Write `- none` if nothing came up. If a
+   follow-up is concrete work, ALSO append it as a NEW task in `TODO.md` (next free id in its category, with
+   `Deps:` + `Done when:`) and reference that id in the finding.
+3. **If this fire finishes the epic, write the epic report** — see §4.5.
+4. Commit everything for this task together (code + `TODO.md` + `LOOP_FINDINGS.md`). Message format:
    `T<id>: <imperative summary>` (e.g. `T1.1: centralize metadata-updater flag check`).
    End the body with the Co-Authored-By trailer used in this repo.
-3. `git push origin todo`.
-4. **Stop.** Do not pick another task.
+5. `git push origin todo`.
+6. **Stop.** Do not pick another task.
 
 If you **cannot finish within the hour** (blocked, bigger than expected, failing verification you can't fix):
 1. Leave the box as `[~]`.
@@ -60,10 +66,26 @@ If you **cannot finish within the hour** (blocked, bigger than expected, failing
    the `[~]` + `> blocked:` note.
 4. **Stop.** The next fire resumes the `[~]` task.
 
+## 4.5 End-of-epic report (only when an epic finishes)
+
+After flipping the box to `[x]`, look at the task's epic (its `## Epic N` section). If **no** unchecked
+`[ ]` or WIP `[~]` tasks remain in that epic (ignore blocked tasks/epics), this fire completed the epic —
+append an **epic report** to `LOOP_FINDINGS.md`:
+
+- `# Epic N report — <date>`
+- **Delivered:** one line per task in the epic (id + what it shipped).
+- **Findings raised during the epic:** consolidate the `[issue]`/`[question]`/`[risk]`/`[follow-up]`
+  items recorded for this epic above, marking each as resolved or still-open.
+- **Open items for the user:** anything that needs a human decision before the epic's feature is usable.
+
+Commit the report together with the task that completed the epic.
+
 ## Guardrails
 
 - One task per fire. One logical commit per task (plus the `[~]` start commit).
 - Never merge to `main`, never delete branches, never force-push.
-- Don't edit `TODO.md` task definitions except to flip status and add `> note:`/`> blocked:` lines.
+- Don't rewrite or reorder existing `TODO.md` task definitions (only flip status + add `> note:`/`> blocked:`
+  lines). You MAY **append new** backlog tasks for follow-ups you discover (next free id, clearly a new item),
+  and you must keep `LOOP_FINDINGS.md` current per §4 (and §4.5 at epic end).
 - If a task's premise is wrong (file moved, already done, bad assumption), don't guess — mark it `[~]` with a
   `> blocked:` note explaining the mismatch, and stop for human review.
