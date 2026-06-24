@@ -4,6 +4,7 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
+const { decideStatus, computeApplyPaths } = require('./reprocessLogic')
 
 /**
  * Epic 11 — autonomous orchestration of reprocess jobs.
@@ -66,33 +67,19 @@ class ReprocessManager {
       this.listEntries('fix')
     ])
 
-    let status = job.status
-    let stage = job.stage
+    const decision = decideStatus({
+      newCount: newEntries.length,
+      completeCount: completeEntries.length,
+      reviewCount: reviewEntries.length,
+      fixCount: fixEntries.length
+    })
+    const status = decision.status
+    const stage = decision.stage
+    const reachedTerminal = decision.terminal
     const result = { ...(job.result || {}) }
-    let reachedTerminal = false
-
-    if (completeEntries.length) {
-      status = 'completing'
-      stage = 'complete'
-      result.completePath = Path.join(HANDOFF, 'complete', completeEntries[0])
-      reachedTerminal = true
-    } else if (reviewEntries.length) {
-      status = 'review'
-      stage = 'review'
-      result.reviewPath = Path.join(HANDOFF, 'review', reviewEntries[0])
-      reachedTerminal = true
-    } else if (fixEntries.length) {
-      status = 'fix'
-      stage = 'fix'
-      result.fixPath = Path.join(HANDOFF, 'fix', fixEntries[0])
-      reachedTerminal = true
-    } else if (!newEntries.length) {
-      status = 'processing'
-      stage = 'processing'
-    } else {
-      status = 'staging'
-      stage = 'staged'
-    }
+    if (decision.kind === 'complete') result.completePath = Path.join(HANDOFF, 'complete', completeEntries[0])
+    else if (decision.kind === 'review') result.reviewPath = Path.join(HANDOFF, 'review', reviewEntries[0])
+    else if (decision.kind === 'fix') result.fixPath = Path.join(HANDOFF, 'fix', fixEntries[0])
 
     const updates = {}
     if (status !== job.status) updates.status = status
@@ -126,6 +113,8 @@ class ReprocessManager {
   async applyCompleted(job) {
     const fail = async (msg, err) => {
       Logger.error(`[ReprocessManager] Job ${job.id} apply failed: ${msg}`, err || '')
+      // Drain the complete/ scratch so a failed apply doesn't block the next job's detection
+      if (job.result?.completePath) await fs.remove(job.result.completePath).catch(() => {})
       await job.update({ status: 'failed', error: msg, finishedAt: new Date() })
       SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed' })
     }
@@ -153,10 +142,7 @@ class ReprocessManager {
     const libraryRoot = folder.path
 
     // Move the corrected top-level (author) tree into the library root
-    const topName = Path.basename(completePath)
-    const destTop = Path.join(libraryRoot, topName)
-    const newBookPath = Path.join(destTop, Path.relative(completePath, bookDir))
-    const samePath = Path.resolve(newBookPath) === Path.resolve(oldPath)
+    const { destTop, newBookPath, samePath } = computeApplyPaths({ completePath, bookDir, libraryRoot, oldPath })
 
     try {
       await fs.copy(completePath, destTop, { overwrite: true })

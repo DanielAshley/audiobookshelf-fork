@@ -1,0 +1,37 @@
+const Path = require('path')
+
+/**
+ * Pure decision logic for the reprocess flow (Epic 11), split out from
+ * ReprocessManager so it has no heavy deps and is fully unit-testable.
+ */
+
+/**
+ * State-machine step: given the handoff dir occupancy, what status/stage is the
+ * active job in? `kind` names which terminal dir holds the output (for the result path).
+ *
+ * @param {{ newCount:number, completeCount:number, reviewCount:number, fixCount:number }} counts
+ * @returns {{ status:string, stage:string, terminal:boolean, kind:('complete'|'review'|'fix'|null) }}
+ */
+function decideStatus({ newCount, completeCount, reviewCount, fixCount }) {
+  if (completeCount) return { status: 'completing', stage: 'complete', terminal: true, kind: 'complete' }
+  if (reviewCount) return { status: 'review', stage: 'review', terminal: true, kind: 'review' }
+  if (fixCount) return { status: 'fix', stage: 'fix', terminal: true, kind: 'fix' }
+  if (!newCount) return { status: 'processing', stage: 'processing', terminal: false, kind: null }
+  return { status: 'staging', stage: 'staged', terminal: false, kind: null }
+}
+
+/**
+ * Path mapping for the apply step: where the corrected book lands in the library
+ * and whether that equals the old item's path (→ in-place rescan vs delete+recreate).
+ *
+ * @param {{ completePath:string, bookDir:string, libraryRoot:string, oldPath:string }} args
+ * @returns {{ destTop:string, newBookPath:string, samePath:boolean }}
+ */
+function computeApplyPaths({ completePath, bookDir, libraryRoot, oldPath }) {
+  const destTop = Path.join(libraryRoot, Path.basename(completePath))
+  const newBookPath = Path.join(destTop, Path.relative(completePath, bookDir))
+  const samePath = Path.resolve(newBookPath) === Path.resolve(oldPath)
+  return { destTop, newBookPath, samePath }
+}
+
+module.exports = { decideStatus, computeApplyPaths }
