@@ -127,6 +127,44 @@ class ReprocessController {
     })
     res.json({ jobs })
   }
+
+  /** Remove a review/fix job's leftover handoff folder, if recorded. */
+  async cleanupHandoff(job) {
+    const p = job.result?.reviewPath || job.result?.fixPath
+    if (p) await fs.remove(p).catch(() => {})
+  }
+
+  /**
+   * POST /api/reprocess-jobs/:id/resolve
+   * Close a review/fix job after the user manually matched the old item via the
+   * existing Quick Match (T11.9). Admin only. (Same-path "in place" resolution —
+   * the manual match was applied to the existing item.)
+   */
+  async resolve(req, res) {
+    if (!req.user?.isAdminOrUp) return res.sendStatus(403)
+    const job = await Database.reprocessJobModel.findByPk(req.params.id)
+    if (!job) return res.sendStatus(404)
+    await this.cleanupHandoff(job)
+    await job.update({ status: 'complete', stage: 'resolved', newLibraryItemId: job.oldLibraryItemId, finishedAt: new Date(), error: null })
+    Logger.info(`[ReprocessController] Job ${job.id} resolved manually by "${req.user.username}"`)
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete' })
+    res.json({ job })
+  }
+
+  /**
+   * POST /api/reprocess-jobs/:id/cancel
+   * Dismiss/abandon a job (review/fix/failed/stuck), cleaning its handoff. Admin only.
+   */
+  async cancel(req, res) {
+    if (!req.user?.isAdminOrUp) return res.sendStatus(403)
+    const job = await Database.reprocessJobModel.findByPk(req.params.id)
+    if (!job) return res.sendStatus(404)
+    await this.cleanupHandoff(job)
+    await job.update({ status: 'failed', stage: 'cancelled', error: 'Cancelled by user', finishedAt: new Date() })
+    Logger.info(`[ReprocessController] Job ${job.id} cancelled by "${req.user.username}"`)
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed' })
+    res.json({ job })
+  }
 }
 
 module.exports = new ReprocessController()
