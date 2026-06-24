@@ -110,6 +110,10 @@ async function promptJSON(prompt, options = {}) {
     prompt,
     format: 'json',
     stream: false,
+    // Disable "thinking" for structured/JSON calls: reasoning models (e.g. qwen3)
+    // otherwise spend the token budget on chain-of-thought and return an empty
+    // `response`. Safe no-op on non-thinking models. (Fixes empty rationales — T5.7.)
+    think: false,
     options: { num_predict: 800 }
   }
   if (options.system) body.system = options.system

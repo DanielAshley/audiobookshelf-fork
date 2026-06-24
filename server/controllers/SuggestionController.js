@@ -430,23 +430,42 @@ class SuggestionController {
       system: 'You are a helpful audiobook recommendation assistant. Respond only with valid JSON.'
     })
 
+    // Normalize Ollama's format:"json" output to an array. The model may return:
+    //   - a bare array (ideal),
+    //   - an object wrapping the array (e.g. {"recommendations":[...]}), or
+    //   - a single object (e.g. {"index":1,"rank":1,"rationale":"..."}) when there is
+    //     only one book — accept all three shapes.
+    let items = result
+    if (!Array.isArray(items) && items && typeof items === 'object') {
+      const nested = Object.values(items).find((v) => Array.isArray(v))
+      if (nested) items = nested
+      else if ('rationale' in items || 'index' in items) items = [items]
+      else items = null
+    }
+
     // Graceful degradation: if Ollama returned nothing useful, keep deterministic order
-    if (!Array.isArray(result) || !result.length) {
+    if (!Array.isArray(items) || !items.length) {
       Logger.debug('[SuggestionController] Ollama returned no usable array — using deterministic order')
       return candidates
     }
 
-    // Build a map from original index → { rationale, rank }
+    // Build a map from original index → { rationale, rank }. Prefer an explicit
+    // 1-based `index`; fall back to the element's position so array-order responses
+    // (no index field) still attach rationales.
     const annoMap = {}
-    for (const item of result) {
-      const idx = (item.index || 0) - 1
-      if (idx >= 0 && idx < candidates.length) {
-        annoMap[idx] = {
-          rationale: typeof item.rationale === 'string' ? item.rationale.slice(0, 300) : null,
-          rank: typeof item.rank === 'number' && item.rank > 0 ? item.rank : idx + 1
-        }
+    items.forEach((item, pos) => {
+      if (!item || typeof item !== 'object') return
+      let idx = Number.isInteger(item.index) ? item.index - 1 : pos
+      if (idx < 0 || idx >= candidates.length) idx = pos
+      if (idx < 0 || idx >= candidates.length) return
+      annoMap[idx] = {
+        rationale: typeof item.rationale === 'string' ? item.rationale.slice(0, 300) : null,
+        rank: typeof item.rank === 'number' && item.rank > 0 ? item.rank : idx + 1
       }
-    }
+    })
+
+    const attachedCount = Object.values(annoMap).filter((a) => a.rationale).length
+    Logger.info(`[SuggestionController] ollamaRerank attached ${attachedCount}/${candidates.length} rationale(s)`)
 
     // Attach rationales; re-order by Ollama rank where provided, keeping deterministic
     // order as tiebreaker for any missing entries.
