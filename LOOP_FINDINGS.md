@@ -19,3 +19,9 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 ### T11.3 (2026-06-24)
 - [note] The `reprocessJobs` table is created by `sequelize.sync({alter:false})` from the model on boot — confirmed (MigrationManager logged "Database is already up to date" because server version 2.35.0 < migration 2.35.2). The `v2.35.2-create-reprocess-jobs-table.js` migration is idempotent parity/future-proofing (runs once the server version exceeds 2.35.1). Same situation as the suggestions table.
 - [note] `ReprocessJob` has no Sequelize associations (userId/old/newLibraryItemId are plain UUIDs), matching the Suggestion model — keeps job rows decoupled from library-item deletion (no cascade surprises during the delete+recreate in T11.7); lifecycle is managed explicitly by T11.6/T11.7.
+
+### T11.4 (2026-06-24)
+- [note] Verified live (watcher stopped + cleaned up after): `POST /api/items/:id/reprocess` (admin-gated, serialized — 409 if a job is active) copies the whole book folder into `/book-processor-handoff/new/<folder>`, writes a `.abs-item-id` marker (= the item id), and creates a `queued` ReprocessJob. Reuses `LibraryItemController.middleware` (loads `req.libraryItem`, gates `canUpdate`).
+- [follow-up] The item's library folder already contained book-processor sidecars (`metadata.json`, `metadata.txt`, `cover.png`, `audiobook_processing_log.txt`) which get copied into `new/`. Since reprocessing exists to FIX wrong metadata, staging should likely strip prior book-processor sidecars so the pipeline re-identifies from scratch and the stale `metadata.json` doesn't bias the run. Added **T11.12**.
+- [follow-up] Staging copies synchronously inside the HTTP request — fine for small books, but a multi-GB book will block the request. T11.6 could move staging to the background worker.
+- [open] Still need to confirm (open item from T11.1) the pipeline carries `.abs-item-id` through to `complete/` — verifiable once T11.6 runs a real pipeline pass.

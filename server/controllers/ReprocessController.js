@@ -1,0 +1,88 @@
+const Path = require('path')
+const fs = require('../libs/fsExtra')
+const Logger = require('../Logger')
+const Database = require('../Database')
+
+/**
+ * Epic 11 — re-process a book through the book-processor pipeline.
+ *
+ * The enqueue endpoint copies the item's files into the shared handoff input dir
+ * (so the abs-book-processor watcher picks it up) and creates a ReprocessJob row.
+ * One job runs at a time (serialized). The autonomous orchestration (T11.6) and
+ * the delete+recreate apply step (T11.7) build on this. See docs/reprocess-pipeline.md.
+ */
+
+// Shared handoff volume (mounted into both ABS and abs-book-processor)
+const HANDOFF_NEW_DIR = '/book-processor-handoff/new'
+// A job in any of these states is "active" — only one at a time
+const ACTIVE_STATUSES = ['queued', 'staging', 'processing', 'review', 'fix', 'completing']
+
+class ReprocessController {
+  /**
+   * POST /api/items/:id/reprocess
+   * Stage the item into the pipeline and create a queued ReprocessJob. Admin only.
+   *
+   * @param {import('express').Request} req — req.libraryItem set by LibraryItemController.middleware
+   * @param {import('express').Response} res
+   */
+  async enqueue(req, res) {
+    if (!req.user?.isAdminOrUp) {
+      Logger.warn(`[ReprocessController] Non-admin "${req.user?.username}" attempted to reprocess an item`)
+      return res.sendStatus(403)
+    }
+
+    const libraryItem = req.libraryItem
+    if (libraryItem.mediaType !== 'book') {
+      return res.status(400).send('Only book items can be reprocessed')
+    }
+
+    // Serialize: refuse if another job is already active
+    const existing = await Database.reprocessJobModel.findOne({ where: { status: ACTIVE_STATUSES } })
+    if (existing) {
+      return res.status(409).json({ error: 'A reprocess job is already in progress', jobId: existing.id })
+    }
+
+    const srcPath = libraryItem.path
+    const baseName = Path.basename(srcPath)
+    // For single-file items, stage into a folder named after the file (sans ext)
+    const destName = libraryItem.isFile ? baseName.replace(/\.[^/.]+$/, '') : baseName
+    const destDir = Path.join(HANDOFF_NEW_DIR, destName)
+
+    try {
+      await fs.ensureDir(HANDOFF_NEW_DIR)
+      // Don't clobber an unexpected leftover with the same name
+      if (await fs.pathExists(destDir)) await fs.remove(destDir)
+      if (libraryItem.isFile) {
+        await fs.ensureDir(destDir)
+        await fs.copy(srcPath, Path.join(destDir, baseName))
+      } else {
+        await fs.copy(srcPath, destDir)
+      }
+      // Stamp the ABS item id so the corrected output can be correlated back
+      // (defense-in-depth; serialization is the primary correlation — see T11.1).
+      await fs.writeFile(Path.join(destDir, '.abs-item-id'), libraryItem.id)
+    } catch (error) {
+      Logger.error(`[ReprocessController] Failed to stage "${libraryItem.id}" into ${destDir}:`, error)
+      await fs.remove(destDir).catch(() => {})
+      return res.status(500).json({ error: 'Failed to stage book into the pipeline' })
+    }
+
+    const job = await Database.reprocessJobModel.create({
+      userId: req.user.id,
+      oldLibraryItemId: libraryItem.id,
+      status: 'queued',
+      stage: 'staged',
+      startedAt: new Date(),
+      result: {
+        stagedDir: destDir,
+        sourcePath: srcPath,
+        title: libraryItem.media?.title || null
+      }
+    })
+
+    Logger.info(`[ReprocessController] Reprocess queued for "${libraryItem.media?.title || libraryItem.id}" (job ${job.id}) — staged to ${destDir}`)
+    res.json({ job })
+  }
+}
+
+module.exports = new ReprocessController()
