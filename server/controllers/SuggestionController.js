@@ -46,11 +46,13 @@ class SuggestionController {
       return res.status(400).json({ error: 'AI suggestions are disabled. Enable them in Settings → AI Suggestions.' })
     }
 
+    Logger.info(`[SuggestionController] Manual suggestion refresh requested by "${user.username}"`)
     try {
       const [nextBook, purchase] = await Promise.all([
         this.generateNextBookSuggestions(user),
         this.generatePurchaseSuggestions(user)
       ])
+      Logger.info(`[SuggestionController] Refresh complete for "${user.username}": ${nextBook.length} next-book, ${purchase.length} purchase suggestion(s)`)
       res.json({
         nextBook: nextBook.map((s) => s.toJSON()),
         purchase: purchase.map((s) => s.toJSON())

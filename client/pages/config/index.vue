@@ -132,6 +132,10 @@
               <ui-text-input-with-label v-model.number="newServerSettings.suggestionRefreshHours" :disabled="updatingServerSettings" type="number" :label="$strings.LabelAISuggestionRefreshHours" @blur="updateSettingsKey('suggestionRefreshHours', Number(newServerSettings.suggestionRefreshHours) || 0)" />
               <p class="text-xs ml-1 text-white/60 mt-0.5">{{ $strings.LabelAISuggestionRefreshHoursHelp }}</p>
             </div>
+            <div class="py-2">
+              <ui-btn color="bg-primary" small :loading="refreshingSuggestions" @click="refreshSuggestionsNow">{{ $strings.ButtonAIRefreshSuggestions }}</ui-btn>
+              <p class="text-xs ml-1 text-white/60 mt-0.5">{{ $strings.LabelAIRefreshSuggestionsHelp }}</p>
+            </div>
           </div>
 
           <div class="pt-4">
@@ -279,7 +283,8 @@ export default {
       savingPrefixes: false,
       ollamaUrlStatus: null, // null | 'checking' | 'valid' | 'invalid'
       ollamaUrlStatusMsg: '',
-      ollamaModels: [] // populated by the URL probe; reused by the model dropdown (T4.8)
+      ollamaModels: [], // populated by the URL probe; reused by the model dropdown (T4.8)
+      refreshingSuggestions: false
     }
   },
   watch: {
@@ -421,6 +426,21 @@ export default {
     onOllamaModelChange(val) {
       this.newServerSettings.ollamaModel = val
       this.updateSettingsKey('ollamaModel', val)
+    },
+    async refreshSuggestionsNow() {
+      // Manually trigger the suggestions pipeline (regenerates next-book + purchase caches)
+      this.refreshingSuggestions = true
+      try {
+        const res = await this.$axios.$post('/api/suggestions/refresh')
+        const nextBook = res?.nextBook?.length || 0
+        const purchase = res?.purchase?.length || 0
+        this.$toast.success(this.$getString('MessageAISuggestionsRefreshed', [nextBook, purchase]))
+      } catch (error) {
+        const msg = error?.response?.data?.error || 'Failed to refresh suggestions'
+        this.$toast.error(msg)
+      } finally {
+        this.refreshingSuggestions = false
+      }
     },
     updateServerSettings(payload) {
       this.updatingServerSettings = true
