@@ -119,6 +119,11 @@ export default {
           id: 'config-authentication',
           title: this.$strings.HeaderAuthentication,
           path: '/config/authentication'
+        },
+        {
+          id: 'config-reprocess',
+          title: this.$strings.HeaderReprocessJobs,
+          path: '/config/reprocess'
         }
       ]
 

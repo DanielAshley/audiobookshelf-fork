@@ -68,3 +68,34 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 - [note] Safety tightening: `applyCompleted` failure now drains the `complete/` scratch; `ReprocessController.cleanupHandoff` now also removes the staged `new/` folder (stagedDir) on resolve/cancel. Copy-not-move + new-before-old-delete (from T11.4/T11.7) already keep failures non-destructive; re-runs are gated by the serialize check (409).
 - [verified] ABS rebuilt + booted healthy (0 restarts) with the refactor; ReprocessManager started.
 - [open] The different-path delete+recreate branch is now unit-covered (path logic) but still hasn't been exercised end-to-end live (test book re-identifies to the same path) — a live different-path run remains the one untested integration path.
+
+### T11.13 (2026-06-24)
+- [note] Added a "Re-process Jobs" entry (id `config-reprocess` → `/config/reprocess`) to the admin section of `ConfigSideNav.vue`, so the monitor is reachable from Settings, not only via URL / the item action. Reuses the `HeaderReprocessJobs` string. Verified: nav compiles, ABS rebuilt + healthy.
+
+# Epic 11 report — 2026-06-24
+
+**Delivered (T11.1–T11.13):**
+- T11.1 — design/contract doc `docs/reprocess-pipeline.md` (Option 2: delete + recreate).
+- T11.2 — `abs-book-processor` compose service + shared `book-processor-handoff` volume.
+- T11.3 — `ReprocessJob` model + migration (created via sync on boot).
+- T11.4 — `POST /api/items/:id/reprocess` (admin, serialized): copy book into `new/`, stamp `.abs-item-id`, create queued job.
+- T11.5 — item-page "Re-process Metadata" action + confirm modal → enqueue → routes to monitor.
+- T11.6 — `ReprocessManager` autonomous orchestration (polls handoff dirs, drives status/stage, captures log).
+- T11.7 — apply: move corrected output into the library, create new item then delete old (different path) OR rescan in place (same path); fail-safe.
+- T11.8 — monitor page `/config/reprocess` + `GET /api/reprocess-jobs` + live socket updates.
+- T11.9 — manual fallback for review/fix: provider search + Quick Match apply, resolve/cancel endpoints.
+- T11.10 — safety hardening + unit tests (`reprocessLogic` state machine + path mapping).
+- T11.11 — persist the Whisper/HF model cache (`/app/state` volume).
+- T11.12 — strip stale book-processor sidecars on stage (so the pipeline re-identifies).
+- T11.13 — config sidebar nav entry to the monitor.
+
+**Findings raised during the epic:**
+- RESOLVED — `.abs-item-id` marker carries through to `complete/` (correlation confirmed, T11.6); stale `metadata.json` override defeated re-identification → fixed by T11.12; same-path apply handled in place (T11.7).
+- OPEN — see below.
+
+**Open items for the user:**
+1. **(High impact) book-processor `think:false`** — the dominant slowdown: book-processor's own Ollama (`qwen3.5:9b`, a thinking model) repeatedly "fails to produce usable JSON" and burns ~7 min/step on failed retries, so a single reprocess takes ~25–30 min. Apply the same `think:false` fix to the book-processor repo's `llm.py`. (Identification still succeeds via audnexus online lookup, so results are correct — just slow.)
+2. **Different-path delete+recreate not yet exercised live** — unit-covered (T11.10), but every test run used an already-correctly-labeled book that re-identifies to the same path (→ in-place). A real mislabeled book (corrected path differs) would exercise the delete-old-folder/create-new-item branch end-to-end.
+3. **Permissions** — `book-processor-handoff` and `book-processor-state` are `chmod 777`; tighten to `1001:1001`.
+4. **Behavior note** — same-path reprocess does an in-place rescan that PRESERVES the item id + progress (better than the epic's stated "lose progress" model); delete+recreate only when the corrected path differs.
+5. **Perf** — Whisper-medium on CPU is slow (~9 min/book); consider a smaller model or GPU. Staging copies synchronously in the request (large books block the HTTP call) — could move to the background worker.
