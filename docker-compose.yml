@@ -39,6 +39,12 @@ services:
       - ./config:/config
       - ./metadata:/metadata
 
+      # === book-processor handoff (Epic 11) ===
+      # Shared with the abs-book-processor service: ABS stages a book into
+      # /book-processor-handoff/new and reads the corrected result from
+      # /book-processor-handoff/complete. See docs/reprocess-pipeline.md.
+      - ./book-processor-handoff:/book-processor-handoff
+
     restart: unless-stopped
 
     environment:
@@ -77,3 +83,59 @@ services:
     #     limits:
     #       cpus: '2'
     #       memory: 2G
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # book-processor pipeline (Epic 11) — on-demand metadata re-processing.
+  # Runs the book-processor image (built from /mnt/hdd1/git/book-processor) as a
+  # watcher over the shared handoff volume: ABS copies a book into
+  # ./book-processor-handoff/new, the pipeline re-identifies/re-tags it and writes
+  # the result to ./book-processor-handoff/complete (or review/fix). Unique
+  # container name so it never clashes with the book-processor repo's own compose
+  # or the home_website one. See docs/reprocess-pipeline.md.
+  # ────────────────────────────────────────────────────────────────────────────
+  abs-book-processor:
+    image: book-processor:latest
+    container_name: abs-book-processor
+    restart: unless-stopped
+    environment:
+      # Files written under the handoff dirs are owned by this UID/GID (matches
+      # the ABS container's user so both can read/write the shared volume).
+      PUID: "1001"
+      PGID: "1001"
+      TZ: America/New_York
+      # Audio conversion (m4b-tool / ffmpeg bundled in the image)
+      USE_LOCAL_CONVERSION: "true"
+      CPU_CORES: "3"
+      # LLM / AI — local Ollama box on the LAN (use a model actually installed there)
+      LLM_PRIMARY_PROVIDER: "ollama"
+      LLM_FALLBACK_PROVIDER: "none"
+      OLLAMA_BASE_URL: "http://192.168.0.198:11434"
+      OLLAMA_MODEL: "qwen3.5:9b"
+      # Whisper — bundled faster-whisper (empty WHISPER_URL → use the local library)
+      WHISPER_MODEL: "medium"
+      WHISPER_SECONDS: "120"
+      WHISPER_END_SECONDS: "60"
+      WHISPER_URL: ""
+      AUDIOBOOK_BASE: "/app"
+      AUDIOBOOKS_DB_PATH: "/app/.auto-m4b-work/audiobooks.db"
+    volumes:
+      # Pipeline work dirs on the shared handoff volume (AUDIOBOOK_BASE=/app)
+      - ./book-processor-handoff/new:/app/new
+      - ./book-processor-handoff/complete:/app/complete
+      - ./book-processor-handoff/review:/app/review
+      - ./book-processor-handoff/fix:/app/fix
+      - ./book-processor-handoff/convert:/app/convert
+      - ./book-processor-handoff/processed:/app/processed
+      - ./book-processor-handoff/non-english:/app/non-english
+      - ./book-processor-handoff/backup:/app/backup
+      - ./book-processor-handoff/trash:/app/trash
+      - ./book-processor-handoff/.auto-m4b-work:/app/.auto-m4b-work
+      - ./book-processor-handoff/audiobooks.log:/app/audiobooks.log
+      # Read-only access to the ABS library (source of the book being reprocessed)
+      - /mnt/hdd3/test/website/audiobooks:/abs-library:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import audiobook_pipeline.config as c; print('ok')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
