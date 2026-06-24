@@ -172,16 +172,16 @@ class SuggestionController {
       }
     }
 
-    // Load all book library items with series data
+    // Load all book library items with series + author data. Series/authors are
+    // belongsToMany associations, so include the `series`/`author` models directly:
+    // each yields `book.series` / `book.authors` with the join row at `.bookSeries` /
+    // `.bookAuthor` (the `bookSeries`/`bookAuthor` model accessors are NOT populated).
     const libraryItems = await Database.libraryItemModel.findAll({
       where: { mediaType: 'book' },
       include: [
         {
           model: Database.bookModel,
-          include: [
-            { model: Database.bookSeriesModel, include: [{ model: Database.seriesModel }] },
-            { model: Database.bookAuthorModel, include: [{ model: Database.authorModel }] }
-          ]
+          include: [{ model: Database.seriesModel }, { model: Database.authorModel }]
         }
       ]
     })
@@ -189,20 +189,22 @@ class SuggestionController {
     // Build series list in the shape scoreAllSeries() expects
     const seriesMap = {}
     for (const li of libraryItems) {
-      const book = li.book
-      if (!book?.bookSeries?.length) continue
-      const authors = (book.bookAuthors || []).map((ba) => ba.author?.name).filter(Boolean)
-      for (const bs of book.bookSeries) {
-        if (!seriesMap[bs.seriesId]) seriesMap[bs.seriesId] = { items: [] }
-        seriesMap[bs.seriesId].items.push({
+      // LibraryItem's afterFind hook moves `book` onto `media` and deletes `book`, so read li.media
+      const book = li.media
+      if (!book?.series?.length) continue
+      const authors = (book.authors || []).map((a) => a.name).filter(Boolean)
+      for (const s of book.series) {
+        const sequence = s.bookSeries?.sequence || null
+        if (!seriesMap[s.id]) seriesMap[s.id] = { items: [] }
+        seriesMap[s.id].items.push({
           libraryItemId: li.id,
-          sequence: bs.sequence || null,
+          sequence,
           book: {
             id:             book.id,
             title:          book.title,
             author:         authors.join(', ') || null,
-            seriesName:     bs.series?.name || null,
-            seriesSequence: bs.sequence || null,
+            seriesName:     s.name || null,
+            seriesSequence: sequence,
             duration:       book.duration,
             addedAt:        li.createdAt ? new Date(li.createdAt).getTime() : null
           }
@@ -210,7 +212,9 @@ class SuggestionController {
       }
     }
 
-    return scoreAllSeries(Object.values(seriesMap), progressByBookId)
+    const candidates = scoreAllSeries(Object.values(seriesMap), progressByBookId)
+    Logger.info(`[SuggestionController] scoreCandidates: ${libraryItems.length} book item(s), ${Object.keys(seriesMap).length} series with data, ${Object.keys(progressByBookId).length} progress row(s) → ${candidates.length} candidate(s)`)
+    return candidates
   }
 
   /**
@@ -228,13 +232,14 @@ class SuggestionController {
       progressByBookId[mp.mediaItemId] = { bookId: mp.mediaItemId, isFinished: !!mp.isFinished }
     }
 
-    // Load all book library items with series data (reuse same query shape as scoreCandidates)
+    // Load all book library items with series data (same association shape as
+    // scoreCandidates: include `series` directly → book.series with .bookSeries join row)
     const libraryItems = await Database.libraryItemModel.findAll({
       where: { mediaType: 'book' },
       include: [
         {
           model: Database.bookModel,
-          include: [{ model: Database.bookSeriesModel, include: [{ model: Database.seriesModel }] }]
+          include: [{ model: Database.seriesModel }]
         }
       ]
     })
@@ -242,16 +247,17 @@ class SuggestionController {
     // Build series list for detectGaps()
     const seriesMap = {}
     for (const li of libraryItems) {
-      const book = li.book
-      if (!book?.bookSeries?.length) continue
-      for (const bs of book.bookSeries) {
-        const key = bs.seriesId
-        if (!seriesMap[key]) seriesMap[key] = { seriesName: bs.series?.name || key, items: [] }
+      // LibraryItem's afterFind hook moves `book` onto `media` and deletes `book`, so read li.media
+      const book = li.media
+      if (!book?.series?.length) continue
+      for (const s of book.series) {
+        const key = s.id
+        if (!seriesMap[key]) seriesMap[key] = { seriesName: s.name || key, items: [] }
         seriesMap[key].items.push({
           bookId:    book.id,
           bookTitle: book.title,
-          sequence:  bs.sequence || null,
-          seriesName: bs.series?.name || null
+          sequence:  s.bookSeries?.sequence || null,
+          seriesName: s.name || null
         })
       }
     }
