@@ -39,6 +39,13 @@ Pick what fits the task:
 - Client change → confirm it builds (`npm run generate` in `client/` if needed) and the UI renders.
 - Research/doc task → the doc exists and answers the task's question.
 
+**Runtime testing is allowed and preferred** (per the project owner): you MAY `docker compose build`,
+`up -d`, `down`, and recreate THIS project's containers to actually exercise the change — rebuild the ABS
+image, restart it, hit the endpoint, watch logs, etc. The ABS server / this project's containers **MAY be
+down during a fire — that is acceptable mid-epic.** Prefer a real runtime check over a static-only one
+whenever it validates the **Done when**. Keep all container actions scoped to this project's
+`docker-compose.yml`; never touch other projects' containers or production data.
+
 Use the task's **Done when:** line as the bar. **If verification fails, the task is not done.**
 
 ## 4. Close out
@@ -69,8 +76,13 @@ If you **cannot finish within the hour** (blocked, bigger than expected, failing
 ## 4.5 End-of-epic report (only when an epic finishes)
 
 After flipping the box to `[x]`, look at the task's epic (its `## Epic N` section). If **no** unchecked
-`[ ]` or WIP `[~]` tasks remain in that epic (ignore blocked tasks/epics), this fire completed the epic —
-append an **epic report** to `LOOP_FINDINGS.md`:
+`[ ]` or WIP `[~]` tasks remain in that epic (ignore blocked tasks/epics), this fire completed the epic.
+
+**First, restore the stack:** rebuild and bring this project's containers back up and confirm the ABS
+server is healthy (`docker compose up -d` → wait for the `audiobookshelf` container to report `healthy`).
+The server **must be up and healthy at epic end**, even though it may have been left down mid-epic.
+
+Then append an **epic report** to `LOOP_FINDINGS.md`:
 
 - `# Epic N report — <date>`
 - **Delivered:** one line per task in the epic (id + what it shipped).
