@@ -38,6 +38,7 @@ const CronManager = require('./managers/CronManager')
 const ApiCacheManager = require('./managers/ApiCacheManager')
 const BinaryManager = require('./managers/BinaryManager')
 const ShareManager = require('./managers/ShareManager')
+const ReprocessManager = require('./managers/ReprocessManager')
 const LibraryScanner = require('./scanner/LibraryScanner')
 const { isBuiltinMetadataUpdaterDisabled } = require('./utils/metadataUpdaterConfig')
 
@@ -175,6 +176,7 @@ class Server {
     // Wire post-scan hook so library scans trigger debounced suggestion refresh
     LibraryScanner.postScanHook = this.cronManager.triggerSuggestionRefresh.bind(this.cronManager)
     this.apiCacheManager.init()
+    ReprocessManager.init()
 
     if (Database.serverSettings.scannerDisableWatcher) {
       Logger.info(`[Server] Watcher is disabled`)
