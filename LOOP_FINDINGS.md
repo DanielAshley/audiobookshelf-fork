@@ -25,3 +25,8 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 - [follow-up] The item's library folder already contained book-processor sidecars (`metadata.json`, `metadata.txt`, `cover.png`, `audiobook_processing_log.txt`) which get copied into `new/`. Since reprocessing exists to FIX wrong metadata, staging should likely strip prior book-processor sidecars so the pipeline re-identifies from scratch and the stale `metadata.json` doesn't bias the run. Added **T11.12**.
 - [follow-up] Staging copies synchronously inside the HTTP request — fine for small books, but a multi-GB book will block the request. T11.6 could move staging to the background worker.
 - [open] Still need to confirm (open item from T11.1) the pipeline carries `.abs-item-id` through to `complete/` — verifiable once T11.6 runs a real pipeline pass.
+
+### T11.5 (2026-06-24)
+- [note] Added a "Re-process Metadata" item to the item-page context menu (`client/pages/item/_id/index.vue`), gated admin + non-podcast + has-tracks. Confirm modal (`MessageConfirmReprocessMetadata`) → `POST /api/items/:id/reprocess` → success toast → `$router.push('/config/reprocess')` (the monitor, T11.8). New strings: ButtonReprocessMetadata, MessageConfirmReprocessMetadata, ToastReprocessQueued/Failed.
+- [note] Verified by a successful `nuxt build` (the modified .vue compiles); the enqueue endpoint itself was verified live in T11.4. Could not browser-click in the loop env.
+- [interim] The success path routes to `/config/reprocess`, which does not exist until T11.8 — clicking before T11.8 lands would 404. Acceptable mid-epic; T11.8 creates the monitor page (no new task needed).

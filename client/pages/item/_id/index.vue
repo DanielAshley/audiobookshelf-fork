@@ -423,6 +423,13 @@ export default {
         })
       }
 
+      if (this.userIsAdminOrUp && !this.isPodcast && this.tracks.length) {
+        items.push({
+          text: this.$strings.ButtonReprocessMetadata,
+          action: 'reprocess'
+        })
+      }
+
       if (this.userCanDelete) {
         items.push({
           text: this.$strings.ButtonDelete,
@@ -728,6 +735,28 @@ export default {
       }
       this.$store.commit('globals/setConfirmPrompt', payload)
     },
+    reprocessMetadata() {
+      // Re-process this book through the book-processor pipeline (Epic 11).
+      const payload = {
+        message: this.$getString('MessageConfirmReprocessMetadata', [this.title]),
+        callback: (confirmed) => {
+          if (!confirmed) return
+          this.$axios
+            .$post(`/api/items/${this.libraryItemId}/reprocess`)
+            .then(() => {
+              this.$toast.success(this.$strings.ToastReprocessQueued)
+              // Surface/track the job on the reprocess monitor (T11.8)
+              this.$router.push('/config/reprocess')
+            })
+            .catch((error) => {
+              console.error('Failed to start re-processing', error)
+              this.$toast.error(error.response?.data?.error || this.$strings.ToastReprocessFailed)
+            })
+        },
+        type: 'yesNo'
+      }
+      this.$store.commit('globals/setConfirmPrompt', payload)
+    },
     sendToDevice(deviceName) {
       const payload = {
         message: this.$getString('MessageConfirmSendEbookToDevice', [this.ebookFile.ebookFormat, this.title, deviceName]),
@@ -771,6 +800,8 @@ export default {
         this.downloadLibraryItem()
       } else if (action === 'delete') {
         this.deleteLibraryItem()
+      } else if (action === 'reprocess') {
+        this.reprocessMetadata()
       } else if (action === 'sendToDevice') {
         this.sendToDevice(data)
       } else if (action === 'share') {
