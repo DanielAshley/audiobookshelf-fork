@@ -17,7 +17,11 @@ verify it, close it out, and **stop**. Do not start a second task — the next f
   mark `[~]`). A blocked epic stays untouched until a human removes the BLOCKED note.
 - If a task is marked `[~]` (WIP from a prior fire), **resume that one** instead of starting a new task.
 - If there are no eligible `[ ]`/`[~]` tasks (all done or all blocked on unmet deps), **stop** and report
-  that the backlog is complete or blocked — make no changes.
+  that the backlog is complete or blocked — make no changes. **If this loop is driven by a cron job,
+  also cancel that cron** so it stops firing into a no-op: run `CronList`, find this loop's job, and
+  `CronDelete` it. (A blocked-only backlog counts as "no eligible tasks" — cancel; the user re-creates
+  the loop after unblocking.) For a session `/loop` or self-paced loop instead, just stop without
+  rescheduling.
 
 Announce the chosen task ID + title before doing anything else.
 
