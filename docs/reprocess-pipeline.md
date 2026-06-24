@@ -1,0 +1,128 @@
+# Re-process a book through the book-processor pipeline (Epic 11) — design
+
+Design/contract for the T11.1 deliverable. Implementation tasks T11.2–T11.10 build on this.
+
+## Goal
+
+From an audiobook's page in Audiobookshelf, the user clicks **Re-process metadata**
+(with a confirmation popup) to send that one book through the **book-processor**
+pipeline (`/mnt/hdd1/git/book-processor`, run as a dedicated container in this
+project's `docker-compose.yml`). The pipeline re-identifies and re-tags the book;
+ABS then replaces the original with the corrected version and reflects the new
+metadata. A monitoring page shows per-job stage progress + logs. If the pipeline
+can't confidently match, the user supplies manual search terms.
+
+This replaces today's manual loop (fix in book-processor, copy back into the
+library, delete the old mislabeled item).
+
+## Locked decisions
+
+- **Replacement model: delete + recreate (Option 2).** The reprocessed book becomes
+  a NEW ABS library item (new id); the old item is deleted. Everything keyed to the
+  old item/book id is intentionally NOT carried over — **listening position + finished
+  flag (`MediaProgress`), bookmarks, collection/playlist membership, per-book stats,
+  and `addedAt`**. Accepted because reprocessing happens when a mislabeled book is first
+  noticed (little/no progress yet), and this avoids fragile item-id-preservation surgery
+  (no DB path/inode rewriting, no watcher quiescing, no progress snapshot/replay).
+- **Full metadata overwrite — effectively free.** The new item's metadata comes from ABS
+  scanning the pipeline's re-tagged `.m4b` (embedded tags) + cover. No custom field-merge.
+  (`DISABLE_BUILTIN_METADATA_UPDATER` does not block reading embedded tags during a scan.)
+- **One job at a time (serialized).** Simplifies correlating pipeline output to a job.
+- **Safety first: never delete the old item until a confident `/complete` result exists.**
+  A `review`/`fix` outcome leaves the original item and files fully intact.
+- **Copy (don't move) into the pipeline.** The original stays in the library until a good
+  result is confirmed, so a pipeline failure can never lose the book.
+
+## Topology / mounts
+
+Two separate host trees, both mounted into the relevant containers (both run as
+PUID/PGID `1001`, so file ownership matches):
+
+- **ABS library mount** — the existing audiobooks library (e.g. `${AUDIOBOOKS_ROOT}` →
+  `/audiobooks` in the ABS container).
+- **Pipeline base mount** — shared with the `abs-book-processor` container; contains the
+  pipeline work dirs: `/new`, `/convert`, `/processed`, `/complete`, `/review`, `/fix`
+  (+ `/non-english`, work/state). Mounted into **both** containers so ABS can drop into
+  `/new` and read/move from `/complete`.
+
+## How book-processor behaves (recap)
+
+- Watches `/new`; moves a book through `/convert` → `/processed` → Stage 3 (Whisper
+  transcribe → AI analysis → online lookup → tag) and routes the result:
+  - confident match → `/complete/<Author>/<Series>/<Title>/…`
+  - low confidence → `/review`
+  - failure → `/fix`
+  - non-English → `/non-english`
+- Output per book: re-tagged `.m4b`, a `metadata.json` sidecar, and a cover image.
+  Folder/file names reflect the **corrected** title/series, so the output path differs
+  from the input path.
+- Largely sequential; needs Ollama reachable.
+
+## End-to-end flow
+
+1. User clicks **Re-process** on item X → confirm modal.
+2. ABS **copies** X's files into the pipeline `/new` (job: `queued` → `staging`).
+3. Pipeline processes; ABS advances the job stage by watching the pipeline dirs
+   (`processing`).
+4. **On `/complete`** (confident result, job `completing`):
+   1. Move the corrected folder from `/complete` into the ABS library mount at its
+      corrected path.
+   2. Delete the old ABS item X (DB item) and its old library folder.
+   3. Trigger an ABS scan of the new folder → a fresh item with the corrected embedded
+      metadata + cover. Record the new `libraryItemId` on the job. Job → `complete`.
+5. **On `/review` or `/fix`:** leave item X untouched; job → `review`/`fix`; surface on the
+   monitor for the manual-search fallback. Once a good result exists, run step 4.
+6. The monitor shows stage lenses + a log tail throughout.
+
+On any error during step 4, leave the old item + files intact and mark the job `failed`.
+
+## Job state machine (`ReprocessJob`)
+
+```
+queued → staging → processing ──► completing → complete
+                         │
+                         ├──► review  (manual) ─┐
+                         └──► fix     (manual) ─┘ → (manual result) → completing
+any stage ──► failed   (old item left intact)
+```
+
+Each transition is logged via the built-in `Logger`; `stage` drives the UI lenses.
+
+## Correlation (which output belongs to this job?)
+
+- **Primary: serialization.** Only one book is in flight, so the next arrival in
+  `/complete` (or `/review`/`/fix`) is this job's.
+- **Secondary (optional): stamp the ABS item id** into the staged folder (a `.abs-item-id`
+  marker file written when copying into `/new`).
+  - **Open item:** confirm the pipeline carries an unknown sidecar file through to
+    `/complete` (it reorganizes folders and may not). If it doesn't, rely on serialization
+    (and/or match on the staged content / duration). Resolve during T11.2/T11.4.
+
+## Monitoring page
+
+- One **row per job**: book title + a set of stage **lenses** that light green as the job
+  passes `queued` → `staging` → `processing` → `complete`. `review`/`fix`/`failed` shown
+  as a distinct state.
+- **Click a row →** tail of the pipeline log (shared `audiobooks.log`). Book-specific
+  filtering is best-effort; a shared tail is acceptable.
+- Live updates via socket.
+
+## Manual fallback (review / fix)
+
+- When a job lands in `review`/`fix`, surface it on the monitor as "needs attention"; the
+  original item stays intact.
+- The user enters **manual search terms**; ABS queries Audible/another provider (reuse the
+  existing match providers) and/or re-runs the pipeline with the manual hints. The user
+  picks the correct result, which then proceeds through `completing` (step 4).
+
+## Open items to resolve during implementation
+
+- Whether the pipeline preserves the `.abs-item-id` marker through to `/complete`
+  (else serialization-only correlation).
+- Exact ABS internals to call for: deleting an item, triggering a targeted scan of one
+  folder, and reading the old item's files (remember the `afterFind` hook moves
+  `instance.book` → `instance.media` and deletes `instance.book`, so read `li.media`).
+- Whether any signal beyond the `/new` file-drop is needed to trigger the pipeline
+  (it auto-picks from `/new`; confirm).
+- How the pipeline's per-book stage/state is best read for the monitor (watch dirs vs the
+  pipeline's own state DB / `audiobooks.log`).
