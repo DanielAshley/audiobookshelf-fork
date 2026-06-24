@@ -2,6 +2,7 @@ const Path = require('path')
 const fs = require('../libs/fsExtra')
 const Logger = require('../Logger')
 const Database = require('../Database')
+const SocketAuthority = require('../SocketAuthority')
 
 /**
  * Epic 11 — re-process a book through the book-processor pipeline.
@@ -81,7 +82,24 @@ class ReprocessController {
     })
 
     Logger.info(`[ReprocessController] Reprocess queued for "${libraryItem.media?.title || libraryItem.id}" (job ${job.id}) — staged to ${destDir}`)
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id })
     res.json({ job })
+  }
+
+  /**
+   * GET /api/reprocess-jobs
+   * List recent reprocess jobs for the monitor page. Admin only. (Epic 11 / T11.8)
+   *
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   */
+  async list(req, res) {
+    if (!req.user?.isAdminOrUp) return res.sendStatus(403)
+    const jobs = await Database.reprocessJobModel.findAll({
+      order: [['createdAt', 'DESC']],
+      limit: 50
+    })
+    res.json({ jobs })
   }
 }
 

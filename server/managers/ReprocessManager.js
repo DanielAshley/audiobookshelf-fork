@@ -2,6 +2,7 @@ const Path = require('path')
 const fs = require('../libs/fsExtra')
 const Logger = require('../Logger')
 const Database = require('../Database')
+const SocketAuthority = require('../SocketAuthority')
 
 /**
  * Epic 11 — autonomous orchestration of reprocess jobs.
@@ -103,9 +104,12 @@ class ReprocessManager {
     if (JSON.stringify(result) !== JSON.stringify(job.result || {})) updates.result = result
 
     if (Object.keys(updates).length) {
+      const prevStatus = job.status
       await job.update(updates)
+      // Live-update the monitor page (T11.8)
+      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status })
       if (updates.status) {
-        Logger.info(`[ReprocessManager] Job ${job.id} (item ${job.oldLibraryItemId}): ${job.status} → ${status}${stage ? ` [${stage}]` : ''}`)
+        Logger.info(`[ReprocessManager] Job ${job.id} (item ${job.oldLibraryItemId}): ${prevStatus} → ${status}${stage ? ` [${stage}]` : ''}`)
       }
     }
   }
