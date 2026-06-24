@@ -12,6 +12,9 @@ verify it, close it out, and **stop**. Do not start a second task — the next f
 
 - Scan `TODO.md` top to bottom and select the **first `[ ]` task whose `Deps:` are all `[x]`**.
 - Skip any task whose deps aren't satisfied yet; take the next eligible one.
+- **Skip blocked work entirely:** if a task has a `> Blocked:` note beneath it, or it sits under an
+  epic/section header followed by a `> 🚫 BLOCKED` note, treat it as ineligible (do not start, do not
+  mark `[~]`). A blocked epic stays untouched until a human removes the BLOCKED note.
 - If a task is marked `[~]` (WIP from a prior fire), **resume that one** instead of starting a new task.
 - If there are no eligible `[ ]`/`[~]` tasks (all done or all blocked on unmet deps), **stop** and report
   that the backlog is complete or blocked — make no changes.
