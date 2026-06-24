@@ -3,6 +3,7 @@ const fs = require('../libs/fsExtra')
 const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
+const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 
 /**
  * Epic 11 — autonomous orchestration of reprocess jobs.
@@ -46,10 +47,12 @@ class ReprocessManager {
       // Only "in-flight" jobs need driving. completing/review/fix/complete/failed are
       // handed off to T11.7 / manual fallback and are left alone here.
       const job = await Database.reprocessJobModel.findOne({
-        where: { status: ['queued', 'staging', 'processing'] },
+        where: { status: ['queued', 'staging', 'processing', 'completing'] },
         order: [['createdAt', 'ASC']]
       })
-      if (job) await this.advance(job)
+      if (!job) return
+      if (job.status === 'completing') await this.applyCompleted(job)
+      else await this.advance(job)
     } finally {
       this.ticking = false
     }
@@ -112,6 +115,110 @@ class ReprocessManager {
         Logger.info(`[ReprocessManager] Job ${job.id} (item ${job.oldLibraryItemId}): ${prevStatus} → ${status}${stage ? ` [${stage}]` : ''}`)
       }
     }
+  }
+
+  /**
+   * Apply a finished pipeline result (T11.7): delete + recreate. Move the corrected
+   * output tree into the ABS library, scan it into a NEW item, then delete the old
+   * item + folder. The new item is created BEFORE the old is removed, so a failure
+   * never leaves the book missing. On any error the old item is left intact.
+   */
+  async applyCompleted(job) {
+    const fail = async (msg, err) => {
+      Logger.error(`[ReprocessManager] Job ${job.id} apply failed: ${msg}`, err || '')
+      await job.update({ status: 'failed', error: msg, finishedAt: new Date() })
+      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed' })
+    }
+
+    const completePath = job.result?.completePath // HANDOFF/complete/<Author>
+    if (!completePath || !(await fs.pathExists(completePath))) return fail('No complete/ output found to apply')
+
+    const bookDir = await this.findBookDir(completePath)
+    if (!bookDir) return fail('No audio file found in the pipeline output')
+
+    // Correlation safety: the marker in the output must match this job's item
+    let markerId = null
+    try {
+      markerId = (await fs.readFile(Path.join(bookDir, '.abs-item-id'), 'utf8')).trim()
+    } catch {}
+    if (markerId && markerId !== job.oldLibraryItemId) return fail(`.abs-item-id mismatch (${markerId} != ${job.oldLibraryItemId})`)
+
+    const oldItem = await Database.libraryItemModel.getExpandedById(job.oldLibraryItemId)
+    if (!oldItem) return fail('Old library item no longer exists')
+    const oldPath = oldItem.path
+
+    const library = await Database.libraryModel.findByPk(oldItem.libraryId, { include: Database.libraryFolderModel })
+    const folder = (library?.libraryFolders || []).find((f) => f.id === oldItem.libraryFolderId) || library?.libraryFolders?.[0]
+    if (!library || !folder) return fail('Could not resolve the library/folder for the old item')
+    const libraryRoot = folder.path
+
+    // Move the corrected top-level (author) tree into the library root
+    const topName = Path.basename(completePath)
+    const destTop = Path.join(libraryRoot, topName)
+    const newBookPath = Path.join(destTop, Path.relative(completePath, bookDir))
+    const samePath = Path.resolve(newBookPath) === Path.resolve(oldPath)
+
+    try {
+      await fs.copy(completePath, destTop, { overwrite: true })
+    } catch (err) {
+      return fail('Failed to place corrected files into the library', err)
+    }
+    await fs.remove(Path.join(newBookPath, '.abs-item-id')).catch(() => {}) // drop our internal marker from the live copy
+
+    if (samePath) {
+      // Corrected metadata maps to the SAME folder — delete+recreate is impossible
+      // (we'd delete the files we just wrote), so rescan the existing item in place.
+      // This keeps the item id (and its progress) — acceptable for an unchanged path.
+      try {
+        await LibraryItemScanner.scanLibraryItem(oldItem.id)
+      } catch (err) {
+        return fail('In-place rescan of the corrected item failed', err)
+      }
+      await fs.remove(completePath).catch(() => {})
+      await job.update({ status: 'complete', stage: 'complete', newLibraryItemId: oldItem.id, finishedAt: new Date(), error: null, result: { ...(job.result || {}), inPlace: true } })
+      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete' })
+      Logger.info(`[ReprocessManager] Job ${job.id}: applied in place (path unchanged) — rescanned item ${oldItem.id} at ${newBookPath}`)
+      return
+    }
+
+    // Different path → delete + recreate. Create the new item BEFORE removing the old.
+    let newItem = null
+    try {
+      newItem = await LibraryItemScanner.scanPotentialNewLibraryItem(newBookPath, library, folder, false)
+    } catch (err) {
+      return fail('Scan of the corrected item failed', err)
+    }
+    if (!newItem) return fail('Scan produced no new library item')
+
+    try {
+      await Database.libraryItemModel.removeById(oldItem.id)
+      if (oldPath) await fs.remove(oldPath).catch(() => {})
+    } catch (err) {
+      Logger.warn(`[ReprocessManager] Job ${job.id}: new item ${newItem.id} created but old item cleanup failed: ${err.message}`)
+    }
+
+    await fs.remove(completePath).catch(() => {}) // drain the handoff scratch
+    await job.update({ status: 'complete', stage: 'complete', newLibraryItemId: newItem.id, finishedAt: new Date(), error: null })
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete' })
+    Logger.info(`[ReprocessManager] Job ${job.id}: applied — old item ${oldItem.id} replaced by new item ${newItem.id} at ${newBookPath}`)
+  }
+
+  /** Find the deepest directory under `root` that directly contains an audio file. */
+  async findBookDir(root) {
+    const AUDIO = /\.(m4b|m4a|mp3|flac|ogg|opus|aac|wav)$/i
+    const stack = [root]
+    while (stack.length) {
+      const dir = stack.pop()
+      let entries = []
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      if (entries.some((e) => e.isFile() && AUDIO.test(e.name))) return dir
+      for (const e of entries) if (e.isDirectory()) stack.push(Path.join(dir, e.name))
+    }
+    return null
   }
 
   /** List non-hidden entries in a handoff subdir; [] if missing. */
