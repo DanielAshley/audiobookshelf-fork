@@ -163,3 +163,7 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 **Open items for the user:**
 1. **This machine is NOT the deployment host** (no node, no ABS image/containers, no /mnt/hdd3 library, no book-processor-handoff). All Epic 12 verification ran as containerized unit/DB tests (full suite 418 passing). On the server box: rebuild the ABS image, `docker compose up -d`, and sanity-check one manual reprocess end-to-end (also exercises the new background staging + double-click 409).
 2. The stack could not be "restored at epic end" here for the same reason — nothing was taken down; the deployment is untouched.
+
+### T13.1 (2026-07-15)
+- [note] Detection is DB-level (json_array_length on books.audioFiles > 1), not a directory walk — ABS already folds a multi-file dir into one book item at scan time, so the invariant maps 1:1.
+- none otherwise

@@ -130,3 +130,75 @@ Each transition is logged via the built-in `Logger`; `stage` drives the UI lense
   (it auto-picks from `/new`; confirm).
 - How the pipeline's per-book stage/state is best read for the monitor (watch dirs vs the
   pipeline's own state DB / `audiobooks.log`).
+
+---
+
+# Auto-fix: automatic multi-file book detection & repair (Epic 13)
+
+The library invariant is **one leaf directory = one book with one audio file** (the
+pipeline always outputs a single `.m4b`). A book item whose `audioFiles` array holds
+2+ entries is therefore a broken state that should be repaired by sending the book
+through the same reprocess pipeline — unattended.
+
+## Detection rule
+
+ABS already scans a multi-audio-file directory into a single book item, so the
+filesystem invariant maps 1:1 onto the scanned data — no directory re-walk needed:
+
+```sql
+SELECT li.id FROM libraryItems li
+JOIN books b ON b.id = li.mediaId
+WHERE li.mediaType = 'book' AND json_array_length(b.audioFiles) > 1
+```
+
+Verified against the real ABS schema (in-memory DB built with `Database.buildModels()`;
+this machine has no production DB — re-check against the live DB on the server box is a
+formality, the schema is identical). The detector util (T13.5) uses the equivalent
+sequelize form with a `json_array_length` literal on the `books` join.
+
+## Trigger contexts (both feed the same detector)
+
+1. **Post-scan (T13.7):** after a book library scan completes, run a debounced sweep —
+   catches broken dirs the moment a scan/import surfaces them. Follows the existing
+   `LibraryScanner.postScanHook` pattern (`server/Server.js`), composing with the
+   suggestion-refresh hook rather than replacing it.
+2. **Background (T13.6):** the `ReprocessManager` tick (every 20s) auto-enqueues when
+   the queue is idle — catches pre-existing broken dirs with no scan involved.
+
+## Eligibility / dedup rules (T13.5)
+
+A broken item is **eligible** for auto-enqueue only if ALL hold:
+
+1. `autoFixMultiFileBooks` server setting is ON (default OFF — opt-in, T13.4).
+2. No job exists in an active status (`queued/staging/processing/review/fix/completing`)
+   — for ANY item (jobs are serialized) — enforced twice: the sweep checks first, and
+   the one-active-job DB index (T12.1) backstops races.
+3. The item has **< 2 prior failed `auto` jobs** (`triggeredBy='auto'`, T13.3). Two
+   strikes → permanently skipped (logged at warn); fix it manually via the item action.
+4. The item was **not itself created by a completed `auto` job** (`newLibraryItemId`
+   = item id). If an auto-fix "completed" but the result is still broken, re-enqueuing
+   would loop forever — skip + warn, needs a human.
+5. A `review`/`fix` outcome (active status) parks the queue for the human fallback —
+   rule 2 covers it; auto never retries or bypasses a parked job.
+
+Candidates are processed **oldest first (createdAt)**, one at a time (the queue stays
+serialized; the sweep enqueues at most one job per invocation).
+
+## Status tracking / observability
+
+Same `ReprocessJob` machine as manual jobs, plus `triggeredBy: 'manual' | 'auto'`
+(T13.3) shown as a badge on the `/config/reprocess` monitor (T13.8). Every
+enqueue/skip decision is logged via the built-in `Logger`.
+
+## No quarantine move (decision)
+
+The original directory is **not** moved/renamed (no `.fixing` dir): the Epic 11 safety
+model copies into the pipeline and keeps the original playable until a confident
+result, and re-flagging is already prevented by the job-table dedup above. Moving
+files would fight the watcher and add a failure mode for zero benefit.
+
+## Failure semantics
+
+Identical to manual jobs (Epics 11/12): staging/pipeline/apply failures leave the
+original item + files intact, the job is marked `failed` with the error recorded, and
+handoff leftovers are quarantined to `stale/`. The attempt cap (rule 3) bounds retries.
