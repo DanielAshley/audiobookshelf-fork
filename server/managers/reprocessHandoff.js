@@ -69,6 +69,30 @@ async function quarantineStaleOutputs(handoffPath = HANDOFF) {
 }
 
 /**
+ * Place the corrected BOOK directory into the library (T12.5). Copies only the
+ * book subtree — never the whole author tree — so an existing author folder's
+ * sibling books are never merged into or overwritten. For a different-path
+ * apply, an already-existing destination is a collision and the placement is
+ * refused; only the in-place branch (same folder, corrected metadata) may
+ * overwrite.
+ *
+ * @param {{ bookDir: string, newBookPath: string, inPlace: boolean }} args
+ * @returns {Promise<{ ok: boolean, reason: (string|null) }>}
+ */
+async function placeCorrectedBook({ bookDir, newBookPath, inPlace }) {
+  if (inPlace) {
+    await fs.copy(bookDir, newBookPath, { overwrite: true })
+    return { ok: true, reason: null }
+  }
+  if (await fs.pathExists(newBookPath)) {
+    return { ok: false, reason: `Destination already exists: ${newBookPath}` }
+  }
+  await fs.ensureDir(Path.dirname(newBookPath))
+  await fs.copy(bookDir, newBookPath, { overwrite: false, errorOnExist: true })
+  return { ok: true, reason: null }
+}
+
+/**
  * Do two paths refer to the same physical directory/file? Compares device +
  * inode (follows symlinks), so it is true across symlinked roots and
  * case-insensitive mounts where a string comparison lies (T12.3). Missing
@@ -87,4 +111,4 @@ async function pathsPhysicallyEqual(pathA, pathB) {
   }
 }
 
-module.exports = { quarantineEntry, quarantineStaleOutputs, pathsPhysicallyEqual, OUTPUT_SUBDIRS, STALE_SUBDIR }
+module.exports = { quarantineEntry, quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, OUTPUT_SUBDIRS, STALE_SUBDIR }

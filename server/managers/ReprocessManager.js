@@ -5,7 +5,7 @@ const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 const { decideStatus, computeApplyPaths, checkOutputMarker, isPathWithin, validateCorrectedItem } = require('./reprocessLogic')
-const { quarantineEntry, pathsPhysicallyEqual } = require('./reprocessHandoff')
+const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook } = require('./reprocessHandoff')
 
 /**
  * Epic 11 — autonomous orchestration of reprocess jobs.
@@ -154,14 +154,18 @@ class ReprocessManager {
     // different spellings — check device+inode identity too, BEFORE the copy,
     // so a physically-same path routes to the in-place branch instead of
     // delete+recreate deleting the files it just wrote (T12.3).
-    const { destTop, newBookPath, samePath: sameByString } = computeApplyPaths({ completePath, bookDir, libraryRoot, oldPath })
+    const { newBookPath, samePath: sameByString } = computeApplyPaths({ completePath, bookDir, libraryRoot, oldPath })
     const samePath = sameByString || (await pathsPhysicallyEqual(oldPath, newBookPath))
     if (samePath && !sameByString) {
       Logger.info(`[ReprocessManager] Job ${job.id}: "${oldPath}" and "${newBookPath}" are the same physical folder (symlink/case-insensitive mount) — applying in place`)
     }
 
+    // Place only the corrected BOOK dir (T12.5) — an existing author folder's
+    // sibling books are never merged into/overwritten; a pre-existing
+    // destination (different-path apply) is a collision → fail, old item intact.
     try {
-      await fs.copy(completePath, destTop, { overwrite: true })
+      const placement = await placeCorrectedBook({ bookDir, newBookPath, inPlace: samePath })
+      if (!placement.ok) return fail(placement.reason)
     } catch (err) {
       return fail('Failed to place corrected files into the library', err)
     }

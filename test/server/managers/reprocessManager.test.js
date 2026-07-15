@@ -5,7 +5,7 @@ const Path = require('path')
 const Os = require('os')
 const fs = require('../../../server/libs/fsExtra')
 const { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer, isPathWithin, validateCorrectedItem } = require('../../../server/managers/reprocessLogic')
-const { quarantineStaleOutputs, pathsPhysicallyEqual, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
+const { quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
 
 describe('reprocessLogic', () => {
   describe('decideStatus (job state machine)', () => {
@@ -175,6 +175,71 @@ describe('reprocessLogic', () => {
       const quarantined = await quarantineStaleOutputs(handoff)
       expect(quarantined).to.deep.equal([])
       expect(await fs.pathExists(Path.join(handoff, 'new', 'Being Staged'))).to.equal(true)
+    })
+  })
+
+  describe('placeCorrectedBook (T12.5 no author-folder clobbering)', () => {
+    let base, library, output
+
+    beforeEach(async () => {
+      base = await fs.mkdtemp(Path.join(Os.tmpdir(), 'reprocess-place-'))
+      library = Path.join(base, 'library')
+      output = Path.join(base, 'complete', 'Author')
+      // existing author folder with a sibling book that must never be touched
+      await fs.ensureDir(Path.join(library, 'Author', 'Other Book'))
+      await fs.writeFile(Path.join(library, 'Author', 'Other Book', 'other.m4b'), 'SIBLING')
+      // corrected pipeline output for the book being applied
+      await fs.ensureDir(Path.join(output, 'New Book'))
+      await fs.writeFile(Path.join(output, 'New Book', 'new.m4b'), 'CORRECTED')
+    })
+
+    afterEach(async () => {
+      await fs.remove(base)
+    })
+
+    it('places the book into an existing author folder without touching siblings', async () => {
+      const r = await placeCorrectedBook({
+        bookDir: Path.join(output, 'New Book'),
+        newBookPath: Path.join(library, 'Author', 'New Book'),
+        inPlace: false
+      })
+      expect(r.ok).to.equal(true)
+      expect(await fs.readFile(Path.join(library, 'Author', 'New Book', 'new.m4b'), 'utf8')).to.equal('CORRECTED')
+      expect(await fs.readFile(Path.join(library, 'Author', 'Other Book', 'other.m4b'), 'utf8')).to.equal('SIBLING')
+    })
+
+    it('refuses to overwrite an existing destination (different-path collision)', async () => {
+      const r = await placeCorrectedBook({
+        bookDir: Path.join(output, 'New Book'),
+        newBookPath: Path.join(library, 'Author', 'Other Book'),
+        inPlace: false
+      })
+      expect(r.ok).to.equal(false)
+      expect(r.reason).to.include('already exists')
+      // the collided-with book is untouched
+      expect(await fs.readFile(Path.join(library, 'Author', 'Other Book', 'other.m4b'), 'utf8')).to.equal('SIBLING')
+      expect(await fs.pathExists(Path.join(library, 'Author', 'Other Book', 'new.m4b'))).to.equal(false)
+    })
+
+    it('in-place mode overwrites the same folder (corrected files replace originals)', async () => {
+      await fs.writeFile(Path.join(library, 'Author', 'Other Book', 'other.m4b'), 'OLD CONTENT')
+      const r = await placeCorrectedBook({
+        bookDir: Path.join(output, 'New Book'),
+        newBookPath: Path.join(library, 'Author', 'Other Book'),
+        inPlace: true
+      })
+      expect(r.ok).to.equal(true)
+      expect(await fs.readFile(Path.join(library, 'Author', 'Other Book', 'new.m4b'), 'utf8')).to.equal('CORRECTED')
+    })
+
+    it('creates missing intermediate dirs (new author/series)', async () => {
+      const r = await placeCorrectedBook({
+        bookDir: Path.join(output, 'New Book'),
+        newBookPath: Path.join(library, 'Brand New Author', 'Series', 'New Book'),
+        inPlace: false
+      })
+      expect(r.ok).to.equal(true)
+      expect(await fs.pathExists(Path.join(library, 'Brand New Author', 'Series', 'New Book', 'new.m4b'))).to.equal(true)
     })
   })
 

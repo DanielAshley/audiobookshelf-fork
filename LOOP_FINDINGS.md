@@ -117,3 +117,7 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 ### T12.4 (2026-07-15)
 - [note] Validation is scoped to the delete+recreate branch (the destructive one). The in-place branch overwrite-copies the same folder before its rescan — a partial tree there can still degrade the existing folder, but findBookDir's ≥1-audio-file gate + the T12.5 staged placement narrow that window.
 - none otherwise
+
+### T12.5 (2026-07-15)
+- [note] On success the whole complete/<Author> scratch is still drained; if a multi-book author output ever appears (pipeline processes one book per job today), only the active book is placed — the rest is removed with the scratch. Serialization makes this a non-issue now.
+- none otherwise
