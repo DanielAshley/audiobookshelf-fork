@@ -75,82 +75,37 @@ class ReprocessController {
     const destName = libraryItem.isFile ? baseName.replace(/\.[^/.]+$/, '') : baseName
     const destDir = Path.join(HANDOFF_NEW_DIR, destName)
 
-    try {
-      await fs.ensureDir(HANDOFF_NEW_DIR)
-      // Don't clobber an unexpected leftover with the same name
-      if (await fs.pathExists(destDir)) await fs.remove(destDir)
-      if (libraryItem.isFile) {
-        await fs.ensureDir(destDir)
-        await fs.copy(srcPath, Path.join(destDir, baseName))
-      } else {
-        await fs.copy(srcPath, destDir)
-      }
-      // Strip prior book-processor sidecars from the staged copy so the pipeline
-      // re-identifies from scratch instead of reusing stale metadata (T11.12).
-      await this.stripPriorSidecars(destDir)
-      // Stamp the ABS item id so the corrected output can be correlated back
-      // (defense-in-depth; serialization is the primary correlation — see T11.1).
-      await fs.writeFile(Path.join(destDir, '.abs-item-id'), libraryItem.id)
-    } catch (error) {
-      Logger.error(`[ReprocessController] Failed to stage "${libraryItem.id}" into ${destDir}:`, error)
-      await fs.remove(destDir).catch(() => {})
-      return res.status(500).json({ error: 'Failed to stage book into the pipeline' })
-    }
-
+    // T12.10: only create the job row here — the (possibly multi-GB) copy into
+    // the pipeline input runs in ReprocessManager.stageJob, off the request.
     let job
     try {
       job = await Database.reprocessJobModel.create({
         userId: req.user.id,
         oldLibraryItemId: libraryItem.id,
         status: 'queued',
-        stage: 'staged',
+        stage: 'pending staging',
         startedAt: new Date(),
         result: {
           stagedDir: destDir,
           sourcePath: srcPath,
+          isFile: !!libraryItem.isFile,
           title: libraryItem.media?.title || null
         }
       })
     } catch (error) {
       if (error.name === 'SequelizeUniqueConstraintError') {
         // DB backstop (T12.1): another active job won the race via a path the
-        // in-process serializer doesn't cover. Clean our staged copy unless it
-        // is the same folder the winning job staged.
+        // in-process serializer doesn't cover.
         const active = await Database.reprocessJobModel.findOne({ where: { status: Database.reprocessJobModel.ACTIVE_STATUSES } })
-        if (active?.result?.stagedDir !== destDir) await fs.remove(destDir).catch(() => {})
         return res.status(409).json({ error: 'A reprocess job is already in progress', jobId: active?.id || null })
       }
       Logger.error(`[ReprocessController] Failed to create reprocess job for "${libraryItem.id}":`, error)
-      await fs.remove(destDir).catch(() => {})
       return res.status(500).json({ error: 'Failed to create reprocess job' })
     }
 
-    Logger.info(`[ReprocessController] Reprocess queued for "${libraryItem.media?.title || libraryItem.id}" (job ${job.id}) — staged to ${destDir}`)
+    Logger.info(`[ReprocessController] Reprocess queued for "${libraryItem.media?.title || libraryItem.id}" (job ${job.id}) — staging to ${destDir} runs in the background`)
     SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id })
     res.json({ job })
-  }
-
-  /**
-   * Remove prior book-processor sidecars from a staged copy (keeps audio + cover).
-   * The pipeline treats an existing metadata.json as an override, which would make
-   * a re-process reuse the (possibly wrong) metadata — so strip it before handoff.
-   *
-   * @param {string} dir
-   */
-  async stripPriorSidecars(dir) {
-    // book-processor sidecars only — leave ABS's own files (metadata.abs/desc.txt/…) alone
-    const SIDECAR_NAMES = new Set(['metadata.json', 'metadata.txt'])
-    try {
-      const entries = await fs.readdir(dir)
-      for (const name of entries) {
-        const lower = name.toLowerCase()
-        if (SIDECAR_NAMES.has(lower) || lower.includes('processing_log')) {
-          await fs.remove(Path.join(dir, name)).catch(() => {})
-        }
-      }
-    } catch (error) {
-      Logger.warn(`[ReprocessController] Failed to strip prior sidecars in ${dir}: ${error.message}`)
-    }
   }
 
   /**

@@ -5,7 +5,7 @@ const Path = require('path')
 const Os = require('os')
 const fs = require('../../../server/libs/fsExtra')
 const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, createSerializer, isPathWithin, validateCorrectedItem, DEFAULT_JOB_LIMITS } = require('../../../server/managers/reprocessLogic')
-const { quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
+const { quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, stageBookForPipeline, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
 
 describe('reprocessLogic', () => {
   describe('decideStatus (job state machine)', () => {
@@ -175,6 +175,59 @@ describe('reprocessLogic', () => {
       const quarantined = await quarantineStaleOutputs(handoff)
       expect(quarantined).to.deep.equal([])
       expect(await fs.pathExists(Path.join(handoff, 'new', 'Being Staged'))).to.equal(true)
+    })
+  })
+
+  describe('stageBookForPipeline (T12.10 background staging)', () => {
+    let base, source, stagedDir
+
+    beforeEach(async () => {
+      base = await fs.mkdtemp(Path.join(Os.tmpdir(), 'reprocess-stage-'))
+      source = Path.join(base, 'library', 'Author', 'Book')
+      stagedDir = Path.join(base, 'handoff', 'new', 'Book')
+      await fs.ensureDir(source)
+      await fs.writeFile(Path.join(source, 'book.m4b'), 'AUDIO')
+      await fs.writeFile(Path.join(source, 'cover.jpg'), 'COVER')
+      await fs.writeFile(Path.join(source, 'metadata.json'), '{"stale": true}')
+      await fs.writeFile(Path.join(source, 'book_processing_log.txt'), 'old log')
+    })
+
+    afterEach(async () => {
+      await fs.remove(base)
+    })
+
+    it('copies the folder, strips book-processor sidecars and stamps the marker', async () => {
+      const r = await stageBookForPipeline({ sourcePath: source, stagedDir, isFile: false, itemId: 'item-123' })
+      expect(r.ok).to.equal(true)
+      expect(await fs.readFile(Path.join(stagedDir, 'book.m4b'), 'utf8')).to.equal('AUDIO')
+      expect(await fs.pathExists(Path.join(stagedDir, 'cover.jpg'))).to.equal(true)
+      expect(await fs.pathExists(Path.join(stagedDir, 'metadata.json'))).to.equal(false)
+      expect(await fs.pathExists(Path.join(stagedDir, 'book_processing_log.txt'))).to.equal(false)
+      expect(await fs.readFile(Path.join(stagedDir, '.abs-item-id'), 'utf8')).to.equal('item-123')
+      // source untouched (copy, not move)
+      expect(await fs.pathExists(Path.join(source, 'book.m4b'))).to.equal(true)
+      expect(await fs.pathExists(Path.join(source, 'metadata.json'))).to.equal(true)
+    })
+
+    it('wraps a single-file item in a folder', async () => {
+      const r = await stageBookForPipeline({ sourcePath: Path.join(source, 'book.m4b'), stagedDir, isFile: true, itemId: 'item-1' })
+      expect(r.ok).to.equal(true)
+      expect(await fs.readFile(Path.join(stagedDir, 'book.m4b'), 'utf8')).to.equal('AUDIO')
+    })
+
+    it('replaces an unexpected same-name leftover instead of merging into it', async () => {
+      await fs.ensureDir(stagedDir)
+      await fs.writeFile(Path.join(stagedDir, 'leftover.m4b'), 'OLD')
+      const r = await stageBookForPipeline({ sourcePath: source, stagedDir, isFile: false, itemId: 'item-1' })
+      expect(r.ok).to.equal(true)
+      expect(await fs.pathExists(Path.join(stagedDir, 'leftover.m4b'))).to.equal(false)
+    })
+
+    it('fails cleanly when the source is missing (no partial staged dir left)', async () => {
+      const r = await stageBookForPipeline({ sourcePath: Path.join(base, 'nope'), stagedDir, isFile: false, itemId: 'item-1' })
+      expect(r.ok).to.equal(false)
+      expect(r.reason).to.include('Failed to stage')
+      expect(await fs.pathExists(stagedDir)).to.equal(false)
     })
   })
 

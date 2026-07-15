@@ -112,6 +112,61 @@ async function pathsPhysicallyEqual(pathA, pathB) {
 }
 
 /**
+ * Stage a book's files into the pipeline input dir (T12.10) — the copy that
+ * used to run inside the HTTP enqueue request. Copies the source (folder, or
+ * single file wrapped in a folder), strips prior book-processor sidecars so
+ * the pipeline re-identifies from scratch (T11.12), and stamps the
+ * `.abs-item-id` correlation marker (T12.2). On failure the partial copy is
+ * removed (it is our own scratch, not user data).
+ *
+ * @param {{ sourcePath: string, stagedDir: string, isFile: boolean, itemId: string }} args
+ * @returns {Promise<{ ok: boolean, reason: (string|null) }>}
+ */
+async function stageBookForPipeline({ sourcePath, stagedDir, isFile, itemId }) {
+  try {
+    await fs.ensureDir(Path.dirname(stagedDir))
+    // Don't merge into an unexpected leftover with the same name
+    if (await fs.pathExists(stagedDir)) await fs.remove(stagedDir)
+    if (isFile) {
+      await fs.ensureDir(stagedDir)
+      await fs.copy(sourcePath, Path.join(stagedDir, Path.basename(sourcePath)))
+    } else {
+      await fs.copy(sourcePath, stagedDir)
+    }
+    await stripPriorSidecars(stagedDir)
+    await fs.writeFile(Path.join(stagedDir, '.abs-item-id'), itemId)
+    return { ok: true, reason: null }
+  } catch (error) {
+    Logger.error(`[reprocessHandoff] Failed to stage "${sourcePath}" into "${stagedDir}": ${error.message}`)
+    await fs.remove(stagedDir).catch(() => {})
+    return { ok: false, reason: `Failed to stage book into the pipeline: ${error.message}` }
+  }
+}
+
+/**
+ * Remove prior book-processor sidecars from a staged copy (keeps audio + cover).
+ * The pipeline treats an existing metadata.json as an override, which would make
+ * a re-process reuse the (possibly wrong) metadata — so strip it before handoff
+ * (T11.12). ABS's own files (metadata.abs, desc.txt, …) are left alone.
+ *
+ * @param {string} dir
+ */
+async function stripPriorSidecars(dir) {
+  const SIDECAR_NAMES = new Set(['metadata.json', 'metadata.txt'])
+  try {
+    const entries = await fs.readdir(dir)
+    for (const name of entries) {
+      const lower = name.toLowerCase()
+      if (SIDECAR_NAMES.has(lower) || lower.includes('processing_log')) {
+        await fs.remove(Path.join(dir, name)).catch(() => {})
+      }
+    }
+  } catch (error) {
+    Logger.warn(`[reprocessHandoff] Failed to strip prior sidecars in ${dir}: ${error.message}`)
+  }
+}
+
+/**
  * Read only the LAST `lineCount` lines of a file, bounded to the final
  * `maxBytes` (T12.9) — the pipeline log is unbounded and append-only, so a
  * whole-file read grows without limit over the deployment's lifetime.
@@ -136,4 +191,4 @@ async function readLastLines(filePath, lineCount, maxBytes = 64 * 1024) {
   }
 }
 
-module.exports = { quarantineEntry, quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, OUTPUT_SUBDIRS, STALE_SUBDIR }
+module.exports = { quarantineEntry, quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, stageBookForPipeline, stripPriorSidecars, OUTPUT_SUBDIRS, STALE_SUBDIR }

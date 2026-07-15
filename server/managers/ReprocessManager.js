@@ -6,7 +6,7 @@ const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 const Watcher = require('../Watcher')
 const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, isPathWithin, validateCorrectedItem } = require('./reprocessLogic')
-const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook, readLastLines } = require('./reprocessHandoff')
+const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, stageBookForPipeline } = require('./reprocessHandoff')
 
 /**
  * Epic 11 — autonomous orchestration of reprocess jobs.
@@ -65,7 +65,11 @@ class ReprocessManager {
       })
       if (timeout.expired) return await this.failStuckJob(job, timeout.reason)
 
-      if (job.status === 'completing') {
+      if (job.status === 'queued') {
+        // T12.10: the enqueue request only creates the job row — the (possibly
+        // multi-GB) copy into the pipeline input happens here, off the request.
+        await this.stageJob(job)
+      } else if (job.status === 'completing') {
         // Count the attempt BEFORE applying so a crash mid-apply is still bounded
         await job.update({ result: { ...(job.result || {}), applyAttempts: (job.result?.applyAttempts || 0) + 1 } })
         await this.applyCompleted(job)
@@ -268,6 +272,28 @@ class ReprocessManager {
     await job.update({ status: 'complete', stage: 'complete', newLibraryItemId: newItem.id, finishedAt: new Date(), error: null })
     SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete' })
     Logger.info(`[ReprocessManager] Job ${job.id}: applied — old item ${oldItem.id} replaced by new item ${newItem.id} at ${newBookPath}`)
+  }
+
+  /**
+   * Stage a queued job's book into the pipeline input dir (T12.10). `queued`
+   * now strictly means "not yet staged"; success moves the job to `staging`
+   * (from where the pipeline pickup is observed by advance()), failure marks
+   * it failed with the partial copy removed.
+   */
+  async stageJob(job) {
+    const { sourcePath, stagedDir, isFile } = job.result || {}
+    if (!sourcePath || !stagedDir) return this.failStuckJob(job, 'Job is missing staging info')
+
+    Logger.info(`[ReprocessManager] Job ${job.id}: staging "${sourcePath}" → "${stagedDir}"`)
+    const staged = await stageBookForPipeline({ sourcePath, stagedDir, isFile: !!isFile, itemId: job.oldLibraryItemId })
+    if (!staged.ok) {
+      await job.update({ status: 'failed', error: staged.reason, finishedAt: new Date() })
+      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed' })
+      return
+    }
+    await job.update({ status: 'staging', stage: 'staged' })
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'staging' })
+    Logger.info(`[ReprocessManager] Job ${job.id}: staged into the pipeline input`)
   }
 
   /**

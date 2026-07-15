@@ -136,3 +136,30 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 
 ### T12.9 (2026-07-15)
 - none
+
+### T12.10 (2026-07-15)
+- [note] Client monitor already renders `queued`/`staging` as distinct lenses, so the new pending-staging window is visible without UI changes.
+- [follow-up] T13.2 (shared enqueue service) can now be a thin extraction: the controller body minus req/res is the service.
+
+# Epic 12 report — 2026-07-15
+
+**Delivered (T12.1–T12.10):**
+- T12.1 — atomic enqueue: in-process serializer + one-active-job unique partial DB index (boot-ensured).
+- T12.2 — mandatory `.abs-item-id` marker before any destructive apply; stale complete/review/fix leftovers quarantined to `stale/` (never deleted).
+- T12.3 — physical (dev+ino) path identity routes symlinked/case-insensitive same-folder applies in place; realpath guard blocks old-folder removal when the new tree resolves into it.
+- T12.4 — corrected item validated (≥1 audio track, >0 duration) before the original is destroyed; failed validation undoes the half-applied copy.
+- T12.5 — apply places only the corrected book dir; shared author folders/sibling books never merged or overwritten; destination collision → fail.
+- T12.6 — stuck-job recovery: 3h age bound (queued/staging/processing), 3-attempt bound (completing), handoff quarantined, queue freed.
+- T12.7 — watcher quiesced (ignore dirs) during the apply window; fixed upstream Watcher shared-timer bug (per-path delayed-removal timers).
+- T12.8 — AI-suggestions shelf hydrates via ONE batched findAll (`getExpandedBooksByIds`) instead of a findByPk per suggestion.
+- T12.9 — pipeline-log tail reads only the final 64KB.
+- T12.10 — staging moved out of the HTTP request into ReprocessManager.stageJob (enqueue returns immediately).
+
+**Findings raised during the epic:**
+- RESOLVED — Watcher removeIgnoreDir shared-timer bug (fixed in T12.7); enqueue-time double-staging race (T12.1+T12.10: no fs work in the request at all).
+- OPEN — review/fix jobs still gate the queue until a human resolves/cancels (by design; add an age bound if it ever bites).
+- OPEN — `cleanupHandoff` (resolve/cancel) still hard-deletes rather than quarantines.
+
+**Open items for the user:**
+1. **This machine is NOT the deployment host** (no node, no ABS image/containers, no /mnt/hdd3 library, no book-processor-handoff). All Epic 12 verification ran as containerized unit/DB tests (full suite 418 passing). On the server box: rebuild the ABS image, `docker compose up -d`, and sanity-check one manual reprocess end-to-end (also exercises the new background staging + double-click 409).
+2. The stack could not be "restored at epic end" here for the same reason — nothing was taken down; the deployment is untouched.
