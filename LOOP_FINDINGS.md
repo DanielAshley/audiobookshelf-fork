@@ -178,3 +178,6 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 
 ### T13.4 (2026-07-15)
 - none
+
+### T13.5 (2026-07-15)
+- none
