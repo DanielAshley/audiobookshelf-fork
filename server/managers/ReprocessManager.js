@@ -4,7 +4,8 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
-const { decideStatus, computeApplyPaths } = require('./reprocessLogic')
+const { decideStatus, computeApplyPaths, checkOutputMarker } = require('./reprocessLogic')
+const { quarantineEntry } = require('./reprocessHandoff')
 
 /**
  * Epic 11 — autonomous orchestration of reprocess jobs.
@@ -113,8 +114,11 @@ class ReprocessManager {
   async applyCompleted(job) {
     const fail = async (msg, err) => {
       Logger.error(`[ReprocessManager] Job ${job.id} apply failed: ${msg}`, err || '')
-      // Drain the complete/ scratch so a failed apply doesn't block the next job's detection
-      if (job.result?.completePath) await fs.remove(job.result.completePath).catch(() => {})
+      // Quarantine (never delete) the complete/ scratch so a failed apply doesn't
+      // block the next job's detection but the output stays inspectable (T12.2)
+      if (job.result?.completePath && (await fs.pathExists(job.result.completePath))) {
+        await quarantineEntry(job.result.completePath)
+      }
       await job.update({ status: 'failed', error: msg, finishedAt: new Date() })
       SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed' })
     }
@@ -125,12 +129,15 @@ class ReprocessManager {
     const bookDir = await this.findBookDir(completePath)
     if (!bookDir) return fail('No audio file found in the pipeline output')
 
-    // Correlation safety: the marker in the output must match this job's item
+    // Correlation safety (T12.2): the output MUST carry this job's marker — a
+    // missing marker is a hard fail, never a pass (stale/foreign output would
+    // otherwise drive the delete of this job's item).
     let markerId = null
     try {
       markerId = (await fs.readFile(Path.join(bookDir, '.abs-item-id'), 'utf8')).trim()
     } catch {}
-    if (markerId && markerId !== job.oldLibraryItemId) return fail(`.abs-item-id mismatch (${markerId} != ${job.oldLibraryItemId})`)
+    const marker = checkOutputMarker({ markerId, expectedItemId: job.oldLibraryItemId })
+    if (!marker.ok) return fail(marker.reason)
 
     const oldItem = await Database.libraryItemModel.getExpandedById(job.oldLibraryItemId)
     if (!oldItem) return fail('Old library item no longer exists')

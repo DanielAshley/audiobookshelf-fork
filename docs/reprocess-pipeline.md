@@ -92,11 +92,15 @@ Each transition is logged via the built-in `Logger`; `stage` drives the UI lense
 
 - **Primary: serialization.** Only one book is in flight, so the next arrival in
   `/complete` (or `/review`/`/fix`) is this job's.
-- **Secondary (optional): stamp the ABS item id** into the staged folder (a `.abs-item-id`
-  marker file written when copying into `/new`).
-  - **Open item:** confirm the pipeline carries an unknown sidecar file through to
-    `/complete` (it reorganizes folders and may not). If it doesn't, rely on serialization
-    (and/or match on the staged content / duration). Resolve during T11.2/T11.4.
+- **Mandatory marker (T12.2): the `.abs-item-id` stamp** written into the staged folder
+  when copying into `/new` MUST come back in the output and match the job's item id
+  before the destructive apply runs. A missing or mismatched marker hard-fails the job
+  (old item left intact) and the output is quarantined to `/stale` — it is never deleted.
+  (T11.6 confirmed the pipeline carries the marker through to `/complete`.)
+- **Enqueue-time hygiene (T12.2):** enqueue only proceeds when no job is active, so any
+  leftover entry in `/complete`, `/review` or `/fix` at that moment is stale by definition —
+  it is moved to `/stale/<timestamp>-<name>` before the new book is staged, so it can
+  neither be mistaken for the new job's output nor block its stage detection.
 
 ## Monitoring page
 

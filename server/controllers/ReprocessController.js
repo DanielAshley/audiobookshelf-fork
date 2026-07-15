@@ -4,6 +4,7 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
 const { createSerializer } = require('../managers/reprocessLogic')
+const { quarantineStaleOutputs } = require('../managers/reprocessHandoff')
 
 /**
  * Epic 11 — re-process a book through the book-processor pipeline.
@@ -58,6 +59,14 @@ class ReprocessController {
     const existing = await Database.reprocessJobModel.findOne({ where: { status: Database.reprocessJobModel.ACTIVE_STATUSES } })
     if (existing) {
       return res.status(409).json({ error: 'A reprocess job is already in progress', jobId: existing.id })
+    }
+
+    // No job is active, so anything still in complete/review/fix is a stale
+    // leftover from an aborted run — quarantine it so it can never be applied
+    // as (or block detection of) this job's output (T12.2).
+    const staleEntries = await quarantineStaleOutputs()
+    if (staleEntries.length) {
+      Logger.warn(`[ReprocessController] Quarantined ${staleEntries.length} stale pipeline output(s) before staging`)
     }
 
     const srcPath = libraryItem.path

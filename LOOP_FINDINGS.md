@@ -104,3 +104,8 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 - [note] This session runs on a machine that is NOT the deployment host (no node on PATH, no ABS image/containers, no `/mnt/hdd3` library or `book-processor-handoff`). All verification done via `node:20-bookworm` containers (`npm ci` + mocha + sequelize in-memory harnesses). Runtime/live checks (double-request 409, container rebuild) must be redone on the server box when convenient.
 - [follow-up] The one-active-job DB index also protects the future auto-enqueue path (Epic 13, T13.6) — the T13.2 shared service should reuse `createSerializer()` so manual + auto enqueues share one lock.
 - [risk] If a legacy DB already holds 2+ active jobs, the index creation is skipped with a warning at boot; those rows must be cancelled via the monitor before the DB-level guarantee takes effect.
+
+### T12.2 (2026-07-15)
+- [note] Quarantine dir is `/book-processor-handoff/stale/` — leftovers are moved there timestamped, never deleted. User should occasionally empty it.
+- [follow-up] The apply-fail path now quarantines the complete/ output; `cleanupHandoff` (resolve/cancel) still hard-deletes review/fix/complete paths — consider quarantining there too if manual-resolution forensics ever matter.
+- none otherwise

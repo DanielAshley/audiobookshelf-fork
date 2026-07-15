@@ -35,6 +35,21 @@ function computeApplyPaths({ completePath, bookDir, libraryRoot, oldPath }) {
 }
 
 /**
+ * Correlation check before the destructive apply step (T12.2): the pipeline
+ * output must carry the `.abs-item-id` marker of the job's item. A MISSING
+ * marker is a hard fail — output that can't be proven to belong to this job
+ * must never drive a delete of the job's library item.
+ *
+ * @param {{ markerId: (string|null), expectedItemId: string }} args
+ * @returns {{ ok: boolean, reason: (string|null) }}
+ */
+function checkOutputMarker({ markerId, expectedItemId }) {
+  if (!markerId) return { ok: false, reason: 'Pipeline output has no .abs-item-id marker — refusing to apply unverifiable output' }
+  if (markerId !== expectedItemId) return { ok: false, reason: `.abs-item-id mismatch (${markerId} != ${expectedItemId})` }
+  return { ok: true, reason: null }
+}
+
+/**
  * Promise-chain serializer (T12.1): `run(fn)` executes `fn` only after every
  * previously submitted fn has settled, making a check-then-create sequence
  * atomic within this process. Each call resolves/rejects with its own fn's
@@ -54,4 +69,4 @@ function createSerializer() {
   }
 }
 
-module.exports = { decideStatus, computeApplyPaths, createSerializer }
+module.exports = { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer }

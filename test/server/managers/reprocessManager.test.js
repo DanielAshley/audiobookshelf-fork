@@ -1,7 +1,11 @@
 const chai = require('chai')
 const expect = chai.expect
 
-const { decideStatus, computeApplyPaths, createSerializer } = require('../../../server/managers/reprocessLogic')
+const Path = require('path')
+const Os = require('os')
+const fs = require('../../../server/libs/fsExtra')
+const { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer } = require('../../../server/managers/reprocessLogic')
+const { quarantineStaleOutputs, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
 
 describe('reprocessLogic', () => {
   describe('decideStatus (job state machine)', () => {
@@ -109,6 +113,68 @@ describe('reprocessLogic', () => {
       await first.catch((err) => (firstError = err))
       expect(firstError).to.be.an('error')
       expect(await second).to.equal('ok')
+    })
+  })
+
+  describe('checkOutputMarker (T12.2 apply correlation)', () => {
+    it('missing marker → hard fail (never apply unverifiable output)', () => {
+      const r = checkOutputMarker({ markerId: null, expectedItemId: 'item-1' })
+      expect(r.ok).to.equal(false)
+      expect(r.reason).to.include('.abs-item-id')
+    })
+
+    it('mismatched marker → fail with both ids in the reason', () => {
+      const r = checkOutputMarker({ markerId: 'item-OTHER', expectedItemId: 'item-1' })
+      expect(r.ok).to.equal(false)
+      expect(r.reason).to.include('item-OTHER')
+      expect(r.reason).to.include('item-1')
+    })
+
+    it('matching marker → ok', () => {
+      const r = checkOutputMarker({ markerId: 'item-1', expectedItemId: 'item-1' })
+      expect(r).to.deep.equal({ ok: true, reason: null })
+    })
+  })
+
+  describe('quarantineStaleOutputs (T12.2 enqueue hygiene)', () => {
+    let handoff
+
+    beforeEach(async () => {
+      handoff = await fs.mkdtemp(Path.join(Os.tmpdir(), 'reprocess-handoff-'))
+      for (const d of ['new', 'complete', 'review', 'fix']) await fs.ensureDir(Path.join(handoff, d))
+    })
+
+    afterEach(async () => {
+      await fs.remove(handoff)
+    })
+
+    it('moves leftovers from complete/review/fix into stale/ without deleting them', async () => {
+      await fs.ensureDir(Path.join(handoff, 'complete', 'Leftover Author', 'Leftover Book'))
+      await fs.writeFile(Path.join(handoff, 'complete', 'Leftover Author', 'Leftover Book', 'book.m4b'), 'audio')
+      await fs.ensureDir(Path.join(handoff, 'review', 'Unsure Book'))
+
+      const quarantined = await quarantineStaleOutputs(handoff)
+      expect(quarantined).to.have.length(2)
+
+      // output dirs are empty again
+      expect(await fs.readdir(Path.join(handoff, 'complete'))).to.deep.equal([])
+      expect(await fs.readdir(Path.join(handoff, 'review'))).to.deep.equal([])
+
+      // content preserved under stale/, not deleted
+      const staleEntries = await fs.readdir(Path.join(handoff, STALE_SUBDIR))
+      expect(staleEntries).to.have.length(2)
+      const authorEntry = staleEntries.find((e) => e.endsWith('Leftover Author'))
+      expect(authorEntry).to.not.equal(undefined)
+      const preserved = Path.join(handoff, STALE_SUBDIR, authorEntry, 'Leftover Book', 'book.m4b')
+      expect(await fs.readFile(preserved, 'utf8')).to.equal('audio')
+    })
+
+    it('does nothing when the output dirs are empty (and ignores hidden files + new/)', async () => {
+      await fs.writeFile(Path.join(handoff, 'complete', '.gitkeep'), '')
+      await fs.ensureDir(Path.join(handoff, 'new', 'Being Staged'))
+      const quarantined = await quarantineStaleOutputs(handoff)
+      expect(quarantined).to.deep.equal([])
+      expect(await fs.pathExists(Path.join(handoff, 'new', 'Being Staged'))).to.equal(true)
     })
   })
 })
