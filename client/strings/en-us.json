@@ -583,6 +583,7 @@
   "LabelReprocessJobsHelp": "Books sent to the book-processor pipeline for metadata re-processing. Click a row to view its captured log.",
   "LabelReprocessNoMatchHelp": "The pipeline couldn't confidently match this book. Search a provider and apply a result to the existing item, or dismiss.",
   "LabelReprocessNoJobs": "No re-process jobs yet.",
+  "LabelReprocessTriggeredAutoHelp": "Enqueued automatically by the multi-file book auto-fix (not by a user)",
   "LabelRemoveAllMetadataAbs": "Remove all metadata.abs files",
   "LabelRemoveAllMetadataJson": "Remove all metadata.json files",
   "LabelRemoveAudibleBranding": "Remove Audible intro and outro from chapters",

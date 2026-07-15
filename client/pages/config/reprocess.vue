@@ -15,6 +15,9 @@
               <p class="text-xs text-white/50 mt-0.5">{{ jobSubtitle(job) }}</p>
             </div>
 
+            <!-- Trigger badge (T13.8): auto-fix sweep vs user-clicked -->
+            <div v-if="job.triggeredBy === 'auto'" class="shrink-0 px-2 py-0.5 rounded text-xs font-mono bg-blue-500/30 text-blue-300" :title="$strings.LabelReprocessTriggeredAutoHelp">auto</div>
+
             <!-- Stage lenses -->
             <div class="flex items-center gap-1.5 shrink-0">
               <span v-for="(stage, i) in stages" :key="stage" class="w-3 h-3 rounded-full" :class="lensClass(job, i)" :title="stage"></span>

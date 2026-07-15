@@ -188,3 +188,25 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 
 ### T13.7 (2026-07-15)
 - none
+
+### T13.8 (2026-07-15)
+- none
+
+# Epic 13 report — 2026-07-15
+
+**Delivered (T13.1–T13.8):**
+- T13.1 — design: detection rule (json_array_length > 1), two trigger contexts, 5 eligibility rules, no-quarantine decision (docs/reprocess-pipeline.md § Auto-fix).
+- T13.2 — shared enqueue service (`reprocessService.enqueueReprocessJob`) used by both HTTP and the sweep; controller is a thin mapper.
+- T13.3 — `triggeredBy` ('manual'|'auto') on ReprocessJob: model + v2.35.3 migration + boot-time column ensure (fork version pinning bypasses migrations).
+- T13.4 — `autoFixMultiFileBooks` server setting (default OFF) + config UI toggle.
+- T13.5 — `brokenBookDetector`: eligibility rules (2-strike auto-failure cap, created-by-auto-still-broken skip) + oldest-first detection query.
+- T13.6 — `ReprocessManager.maybeAutoEnqueue()`: idle-queue sweep (2-min throttle), root-user attribution, full logging.
+- T13.7 — post-scan hook composes suggestion refresh + immediate sweep request.
+- T13.8 — blue `auto` badge on the jobs monitor.
+
+**How the goal's Part 1 flow maps to code:** detect (T13.5 query, fed by scan hook T13.7 + background tick T13.6) → send through book-processor (T13.2 service → T12.10 background staging → existing pipeline watch) → status tracked (ReprocessJob + monitor) → on success new corrected dir created, old dir + item removed, server rescans new location (Epic 11 apply, hardened by Epic 12) → failures leave the original intact, quarantine outputs, cap retries.
+
+**Open items for the user:**
+1. **Runtime verification on the server box** (this machine has no deployment): rebuild the ABS image + client (`docker compose build && up -d`), enable "Auto-fix multi-file books" in Settings, drop a 2-file book dir into the library, scan — expect an `auto` job to appear on /config/reprocess within ~20s of the scan and the book to come back as a single-file item. All logic is unit/DB-test covered (full suite 447 passing) but no live pipeline run happened here.
+2. The auto sweep is OFF by default — nothing changes until the toggle is enabled.
+3. Auto jobs are attributed to the root user (userId stays NOT NULL); the badge distinguishes them.
