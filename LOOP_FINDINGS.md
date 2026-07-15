@@ -129,3 +129,7 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 ### T12.7 (2026-07-15)
 - [issue] Upstream ABS bug found & fixed in passing: Watcher.removeIgnoreDir used a single shared timer for its 5s delayed removal — two quick removals left the first path in ignoreDirs forever (a permanent watcher blind spot). Now per-path timers. PodcastManager (single-path user) unaffected.
 - none otherwise
+
+### T12.8 (2026-07-15)
+- [note] test/server/models/ is a new test dir (first model-level DB test); reuses the in-memory-sqlite bootstrap from LibraryItemController.test.js.
+- none otherwise

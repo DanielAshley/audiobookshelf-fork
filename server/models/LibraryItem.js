@@ -233,6 +233,42 @@ class LibraryItem extends Model {
   }
 
   /**
+   * Batch variant of getExpandedById for BOOK items (T12.8): one findAll with
+   * the same book/author/series includes instead of a findByPk + getMedia
+   * round-trip per id. The afterFind hook maps the included `book` to `media`.
+   *
+   * @param {string[]} libraryItemIds
+   * @returns {Promise<LibraryItemExpanded[]>}
+   */
+  static async getExpandedBooksByIds(libraryItemIds) {
+    if (!libraryItemIds?.length) return []
+    return this.findAll({
+      where: { id: libraryItemIds, mediaType: 'book' },
+      include: {
+        model: this.sequelize.models.book,
+        include: [
+          {
+            model: this.sequelize.models.author,
+            through: {
+              attributes: []
+            }
+          },
+          {
+            model: this.sequelize.models.series,
+            through: {
+              attributes: ['id', 'sequence']
+            }
+          }
+        ]
+      },
+      order: [
+        [this.sequelize.models.book, this.sequelize.models.author, this.sequelize.models.bookAuthor, 'createdAt', 'ASC'],
+        [this.sequelize.models.book, this.sequelize.models.series, 'bookSeries', 'createdAt', 'ASC']
+      ]
+    })
+  }
+
+  /**
    *
    * @param {import('sequelize').WhereOptions} where
    * @param {import('sequelize').BindOrReplacements} [replacements]
@@ -504,12 +540,15 @@ class LibraryItem extends Model {
             limit: limit || 10
           })
 
-          // Hydrate each suggestion into a full library item so the client renders it normally
+          // Hydrate ALL suggestions with one batched query (T12.8), then attach
+          // rationales by id — iterating `suggestions` preserves the score order.
+          const suggestionItemIds = [...new Set(suggestions.map((sug) => sug.libraryItemId).filter(Boolean))]
+          const expandedItems = await LibraryItem.getExpandedBooksByIds(suggestionItemIds)
+          const itemsById = new Map(expandedItems.map((li) => [li.id, li]))
           const aiEntities = []
           for (const sug of suggestions) {
-            if (!sug.libraryItemId) continue
-            const li = await LibraryItem.getExpandedById(sug.libraryItemId)
-            if (!li) continue
+            const li = itemsById.get(sug.libraryItemId)
+            if (!li?.media) continue
             // Attach rationale as extraData so T5.5 can surface it in the UI
             const liJson = li.toOldJSON ? li.toOldJSON() : li
             liJson.aiRationale = sug.rationale || null
