@@ -70,6 +70,10 @@ class ServerSettings {
     // How often (in hours) to regenerate AI suggestions in the background (0 = disabled)
     this.suggestionRefreshHours = 24
 
+    // Auto-fix (Epic 13): automatically re-process book items whose directory
+    // holds 2+ audio files through the book-processor pipeline. Opt-in.
+    this.autoFixMultiFileBooks = false
+
     this.version = packageJson.version
     this.buildNumber = packageJson.buildNumber
 
@@ -142,6 +146,7 @@ class ServerSettings {
     this.ollamaUrl = settings.ollamaUrl || 'http://localhost:11434'
     this.ollamaModel = settings.ollamaModel || ''
     this.suggestionRefreshHours = !isNaN(settings.suggestionRefreshHours) ? Number(settings.suggestionRefreshHours) : 24
+    this.autoFixMultiFileBooks = !!settings.autoFixMultiFileBooks
 
     this.version = settings.version || null
     this.buildNumber = settings.buildNumber || 0 // Added v2.4.5
@@ -260,6 +265,7 @@ class ServerSettings {
       ollamaUrl: this.ollamaUrl,
       ollamaModel: this.ollamaModel,
       suggestionRefreshHours: this.suggestionRefreshHours,
+      autoFixMultiFileBooks: this.autoFixMultiFileBooks,
       version: this.version,
       buildNumber: this.buildNumber,
       authLoginCustomMessage: this.authLoginCustomMessage,

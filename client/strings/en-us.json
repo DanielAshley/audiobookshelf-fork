@@ -613,6 +613,8 @@
   "LabelSettingsAllowIframe": "Allow embedding in an iframe",
   "LabelSettingsAudiobooksOnly": "Audiobooks only",
   "LabelSettingsAudiobooksOnlyHelp": "Enabling this setting will ignore ebook files unless they are inside an audiobook folder in which case they will be set as supplementary ebooks",
+  "LabelSettingsAutoFixMultiFileBooks": "Auto-fix multi-file books (book-processor)",
+  "LabelSettingsAutoFixMultiFileBooksHelp": "A book directory should contain exactly one audio file. When enabled, books whose directory holds 2 or more audio files are automatically sent through the book-processor pipeline (one at a time) and replaced with the corrected single-file version. Failed fixes leave the original untouched and appear on the Re-process Jobs page.",
   "LabelSettingsBookshelfViewHelp": "Skeumorphic design with wooden shelves",
   "LabelSettingsChromecastSupport": "Chromecast support",
   "LabelSettingsDateFormat": "Date Format",

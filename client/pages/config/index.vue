@@ -100,6 +100,16 @@
             </ui-tooltip>
           </div>
 
+          <div role="article" :aria-label="$strings.LabelSettingsAutoFixMultiFileBooksHelp" class="flex items-center py-2">
+            <ui-toggle-switch :label="$strings.LabelSettingsAutoFixMultiFileBooks" v-model="newServerSettings.autoFixMultiFileBooks" :disabled="updatingServerSettings" @input="(val) => updateSettingsKey('autoFixMultiFileBooks', val)" />
+            <ui-tooltip aria-hidden="true" :text="$strings.LabelSettingsAutoFixMultiFileBooksHelp">
+              <p class="pl-4">
+                <span id="settings-auto-fix-multi-file-books">{{ $strings.LabelSettingsAutoFixMultiFileBooks }}</span>
+                <span class="material-symbols icon-text">info</span>
+              </p>
+            </ui-tooltip>
+          </div>
+
           <div class="pt-4">
             <h2 class="font-semibold">{{ $strings.HeaderSettingsAI }}</h2>
           </div>
