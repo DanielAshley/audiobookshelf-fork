@@ -4,7 +4,7 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
-const { decideStatus, computeApplyPaths, checkOutputMarker, isPathWithin } = require('./reprocessLogic')
+const { decideStatus, computeApplyPaths, checkOutputMarker, isPathWithin, validateCorrectedItem } = require('./reprocessLogic')
 const { quarantineEntry, pathsPhysicallyEqual } = require('./reprocessHandoff')
 
 /**
@@ -191,6 +191,21 @@ class ReprocessManager {
       return fail('Scan of the corrected item failed', err)
     }
     if (!newItem) return fail('Scan produced no new library item')
+
+    // T12.4: never destroy the original until the corrected item is proven to
+    // be a playable book. On failure, undo the half-applied copy (drop the new
+    // item + its copied files) — the old item and files stay untouched.
+    const expandedNew = await Database.libraryItemModel.getExpandedById(newItem.id)
+    const newAudioFiles = expandedNew?.media?.audioFiles || []
+    const validation = validateCorrectedItem({
+      audioFileCount: newAudioFiles.length,
+      totalDuration: newAudioFiles.reduce((total, af) => total + (af.duration || 0), 0)
+    })
+    if (!validation.ok) {
+      await Database.libraryItemModel.removeById(newItem.id).catch(() => {})
+      await fs.remove(newBookPath).catch(() => {})
+      return fail(`${validation.reason} — refusing to replace the original`)
+    }
 
     try {
       await Database.libraryItemModel.removeById(oldItem.id)

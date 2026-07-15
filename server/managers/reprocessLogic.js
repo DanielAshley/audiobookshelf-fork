@@ -66,6 +66,21 @@ function checkOutputMarker({ markerId, expectedItemId }) {
 }
 
 /**
+ * Post-scan validation of the corrected item (T12.4): the original library item
+ * may only be destroyed once the replacement is proven to be a playable book —
+ * at least one audio track with a real duration. A partial/empty corrected tree
+ * (cover only, audio still flushing) must fail the job instead.
+ *
+ * @param {{ audioFileCount: number, totalDuration: number }} args
+ * @returns {{ ok: boolean, reason: (string|null) }}
+ */
+function validateCorrectedItem({ audioFileCount, totalDuration }) {
+  if (!audioFileCount) return { ok: false, reason: 'Corrected item has no audio tracks' }
+  if (!totalDuration || totalDuration <= 0) return { ok: false, reason: 'Corrected item has zero total duration' }
+  return { ok: true, reason: null }
+}
+
+/**
  * Promise-chain serializer (T12.1): `run(fn)` executes `fn` only after every
  * previously submitted fn has settled, making a check-then-create sequence
  * atomic within this process. Each call resolves/rejects with its own fn's
@@ -85,4 +100,4 @@ function createSerializer() {
   }
 }
 
-module.exports = { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer, isPathWithin }
+module.exports = { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer, isPathWithin, validateCorrectedItem }

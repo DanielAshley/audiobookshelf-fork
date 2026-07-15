@@ -4,7 +4,7 @@ const expect = chai.expect
 const Path = require('path')
 const Os = require('os')
 const fs = require('../../../server/libs/fsExtra')
-const { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer, isPathWithin } = require('../../../server/managers/reprocessLogic')
+const { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer, isPathWithin, validateCorrectedItem } = require('../../../server/managers/reprocessLogic')
 const { quarantineStaleOutputs, pathsPhysicallyEqual, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
 
 describe('reprocessLogic', () => {
@@ -175,6 +175,24 @@ describe('reprocessLogic', () => {
       const quarantined = await quarantineStaleOutputs(handoff)
       expect(quarantined).to.deep.equal([])
       expect(await fs.pathExists(Path.join(handoff, 'new', 'Being Staged'))).to.equal(true)
+    })
+  })
+
+  describe('validateCorrectedItem (T12.4 pre-destroy validation)', () => {
+    it('no audio tracks → not ok (cover-only / partial tree)', () => {
+      const r = validateCorrectedItem({ audioFileCount: 0, totalDuration: 0 })
+      expect(r.ok).to.equal(false)
+      expect(r.reason).to.include('no audio tracks')
+    })
+
+    it('audio present but zero duration → not ok (still flushing / unreadable)', () => {
+      const r = validateCorrectedItem({ audioFileCount: 1, totalDuration: 0 })
+      expect(r.ok).to.equal(false)
+      expect(r.reason).to.include('zero total duration')
+    })
+
+    it('audio with real duration → ok', () => {
+      expect(validateCorrectedItem({ audioFileCount: 1, totalDuration: 3600 })).to.deep.equal({ ok: true, reason: null })
     })
   })
 

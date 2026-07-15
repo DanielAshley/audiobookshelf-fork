@@ -113,3 +113,7 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 ### T12.3 (2026-07-15)
 - [note] The physical-equality check runs before the copy; the removal guard re-realpaths after the copy. Both fail safe (skip removal / route in-place) when paths can't be resolved.
 - none otherwise
+
+### T12.4 (2026-07-15)
+- [note] Validation is scoped to the delete+recreate branch (the destructive one). The in-place branch overwrite-copies the same folder before its rescan — a partial tree there can still degrade the existing folder, but findBookDir's ≥1-audio-file gate + the T12.5 staged placement narrow that window.
+- none otherwise
