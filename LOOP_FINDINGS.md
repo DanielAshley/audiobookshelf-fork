@@ -167,3 +167,7 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 ### T13.1 (2026-07-15)
 - [note] Detection is DB-level (json_array_length on books.audioFiles > 1), not a directory walk — ABS already folds a multi-file dir into one book item at scan time, so the invariant maps 1:1.
 - none otherwise
+
+### T13.2 (2026-07-15)
+- [note] The T12.1 "two near-simultaneous enqueues" acceptance check is now a permanent unit test (reprocessService.test.js) instead of a live-only check.
+- none otherwise
