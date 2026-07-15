@@ -109,3 +109,7 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 - [note] Quarantine dir is `/book-processor-handoff/stale/` — leftovers are moved there timestamped, never deleted. User should occasionally empty it.
 - [follow-up] The apply-fail path now quarantines the complete/ output; `cleanupHandoff` (resolve/cancel) still hard-deletes review/fix/complete paths — consider quarantining there too if manual-resolution forensics ever matter.
 - none otherwise
+
+### T12.3 (2026-07-15)
+- [note] The physical-equality check runs before the copy; the removal guard re-realpaths after the copy. Both fail safe (skip removal / route in-place) when paths can't be resolved.
+- none otherwise

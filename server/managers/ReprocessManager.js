@@ -4,8 +4,8 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
-const { decideStatus, computeApplyPaths, checkOutputMarker } = require('./reprocessLogic')
-const { quarantineEntry } = require('./reprocessHandoff')
+const { decideStatus, computeApplyPaths, checkOutputMarker, isPathWithin } = require('./reprocessLogic')
+const { quarantineEntry, pathsPhysicallyEqual } = require('./reprocessHandoff')
 
 /**
  * Epic 11 — autonomous orchestration of reprocess jobs.
@@ -148,8 +148,17 @@ class ReprocessManager {
     if (!library || !folder) return fail('Could not resolve the library/folder for the old item')
     const libraryRoot = folder.path
 
-    // Move the corrected top-level (author) tree into the library root
-    const { destTop, newBookPath, samePath } = computeApplyPaths({ completePath, bookDir, libraryRoot, oldPath })
+    // Move the corrected top-level (author) tree into the library root.
+    // samePath by string compare is not enough: on a symlinked or
+    // case-insensitive library mount the same physical folder can have two
+    // different spellings — check device+inode identity too, BEFORE the copy,
+    // so a physically-same path routes to the in-place branch instead of
+    // delete+recreate deleting the files it just wrote (T12.3).
+    const { destTop, newBookPath, samePath: sameByString } = computeApplyPaths({ completePath, bookDir, libraryRoot, oldPath })
+    const samePath = sameByString || (await pathsPhysicallyEqual(oldPath, newBookPath))
+    if (samePath && !sameByString) {
+      Logger.info(`[ReprocessManager] Job ${job.id}: "${oldPath}" and "${newBookPath}" are the same physical folder (symlink/case-insensitive mount) — applying in place`)
+    }
 
     try {
       await fs.copy(completePath, destTop, { overwrite: true })
@@ -185,7 +194,18 @@ class ReprocessManager {
 
     try {
       await Database.libraryItemModel.removeById(oldItem.id)
-      if (oldPath) await fs.remove(oldPath).catch(() => {})
+      // Final guard (T12.3): never remove the old folder if the just-written
+      // tree physically lives at or under it (symlinked ancestor, resolution
+      // surprises) — removing it would delete the new item's files.
+      if (oldPath) {
+        const realOld = await fs.realpath(oldPath).catch(() => null)
+        const realNew = await fs.realpath(newBookPath).catch(() => null)
+        if (!realOld || !realNew || isPathWithin(realNew, realOld)) {
+          Logger.warn(`[ReprocessManager] Job ${job.id}: NOT removing old folder "${oldPath}" — the corrected tree resolves into it (or paths could not be resolved)`)
+        } else {
+          await fs.remove(oldPath).catch(() => {})
+        }
+      }
     } catch (err) {
       Logger.warn(`[ReprocessManager] Job ${job.id}: new item ${newItem.id} created but old item cleanup failed: ${err.message}`)
     }

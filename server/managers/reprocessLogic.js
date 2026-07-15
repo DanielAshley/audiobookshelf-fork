@@ -35,6 +35,22 @@ function computeApplyPaths({ completePath, bookDir, libraryRoot, oldPath }) {
 }
 
 /**
+ * Is `childPath` equal to, or nested inside, `parentPath`? Pure string check —
+ * callers must pass already-resolved (realpath'd) paths for physical accuracy.
+ * Used to guard the old-folder removal: the old path must never be deleted when
+ * the just-written tree lives at or under it (T12.3).
+ *
+ * @param {string} childPath
+ * @param {string} parentPath
+ * @returns {boolean}
+ */
+function isPathWithin(childPath, parentPath) {
+  const child = Path.resolve(childPath)
+  const parent = Path.resolve(parentPath)
+  return child === parent || child.startsWith(parent + Path.sep)
+}
+
+/**
  * Correlation check before the destructive apply step (T12.2): the pipeline
  * output must carry the `.abs-item-id` marker of the job's item. A MISSING
  * marker is a hard fail — output that can't be proven to belong to this job
@@ -69,4 +85,4 @@ function createSerializer() {
   }
 }
 
-module.exports = { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer }
+module.exports = { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer, isPathWithin }

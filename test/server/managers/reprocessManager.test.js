@@ -4,8 +4,8 @@ const expect = chai.expect
 const Path = require('path')
 const Os = require('os')
 const fs = require('../../../server/libs/fsExtra')
-const { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer } = require('../../../server/managers/reprocessLogic')
-const { quarantineStaleOutputs, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
+const { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer, isPathWithin } = require('../../../server/managers/reprocessLogic')
+const { quarantineStaleOutputs, pathsPhysicallyEqual, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
 
 describe('reprocessLogic', () => {
   describe('decideStatus (job state machine)', () => {
@@ -175,6 +175,65 @@ describe('reprocessLogic', () => {
       const quarantined = await quarantineStaleOutputs(handoff)
       expect(quarantined).to.deep.equal([])
       expect(await fs.pathExists(Path.join(handoff, 'new', 'Being Staged'))).to.equal(true)
+    })
+  })
+
+  describe('isPathWithin (T12.3 old-folder removal guard)', () => {
+    it('a path is within itself', () => {
+      expect(isPathWithin('/audiobooks/Author/Book', '/audiobooks/Author/Book')).to.equal(true)
+    })
+
+    it('a nested child is within its ancestor', () => {
+      expect(isPathWithin('/audiobooks/Author/Series/Book', '/audiobooks/Author')).to.equal(true)
+    })
+
+    it('a sibling sharing a name prefix is NOT within (/a/bc vs /a/b)', () => {
+      expect(isPathWithin('/audiobooks/Author Two/Book', '/audiobooks/Author')).to.equal(false)
+    })
+
+    it('a parent is NOT within its child', () => {
+      expect(isPathWithin('/audiobooks/Author', '/audiobooks/Author/Book')).to.equal(false)
+    })
+
+    it('normalizes unresolved segments and trailing slashes', () => {
+      expect(isPathWithin('/audiobooks/Author/./Book/', '/audiobooks/Author')).to.equal(true)
+    })
+  })
+
+  describe('pathsPhysicallyEqual (T12.3 symlinked/case-insensitive mounts)', () => {
+    let base
+
+    beforeEach(async () => {
+      base = await fs.mkdtemp(Path.join(Os.tmpdir(), 'reprocess-paths-'))
+    })
+
+    afterEach(async () => {
+      await fs.remove(base)
+    })
+
+    it('same directory reached via a symlinked root → equal (string compare would say different)', async () => {
+      const realBook = Path.join(base, 'library', 'Author', 'Book')
+      await fs.ensureDir(realBook)
+      await fs.symlink(Path.join(base, 'library'), Path.join(base, 'link'))
+      const viaLink = Path.join(base, 'link', 'Author', 'Book')
+
+      expect(Path.resolve(viaLink)).to.not.equal(Path.resolve(realBook)) // the string compare lies
+      expect(await pathsPhysicallyEqual(viaLink, realBook)).to.equal(true)
+    })
+
+    it('different directories → not equal', async () => {
+      const a = Path.join(base, 'a')
+      const b = Path.join(base, 'b')
+      await fs.ensureDir(a)
+      await fs.ensureDir(b)
+      expect(await pathsPhysicallyEqual(a, b)).to.equal(false)
+    })
+
+    it('a missing path is never equal to anything', async () => {
+      const a = Path.join(base, 'a')
+      await fs.ensureDir(a)
+      expect(await pathsPhysicallyEqual(a, Path.join(base, 'nope'))).to.equal(false)
+      expect(await pathsPhysicallyEqual(Path.join(base, 'nope'), Path.join(base, 'nope'))).to.equal(false)
     })
   })
 })

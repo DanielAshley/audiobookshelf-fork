@@ -68,4 +68,23 @@ async function quarantineStaleOutputs(handoffPath = HANDOFF) {
   return quarantined
 }
 
-module.exports = { quarantineEntry, quarantineStaleOutputs, OUTPUT_SUBDIRS, STALE_SUBDIR }
+/**
+ * Do two paths refer to the same physical directory/file? Compares device +
+ * inode (follows symlinks), so it is true across symlinked roots and
+ * case-insensitive mounts where a string comparison lies (T12.3). Missing
+ * paths are never "equal".
+ *
+ * @param {string} pathA
+ * @param {string} pathB
+ * @returns {Promise<boolean>}
+ */
+async function pathsPhysicallyEqual(pathA, pathB) {
+  try {
+    const [statA, statB] = await Promise.all([fs.stat(pathA), fs.stat(pathB)])
+    return statA.dev === statB.dev && statA.ino === statB.ino
+  } catch {
+    return false
+  }
+}
+
+module.exports = { quarantineEntry, quarantineStaleOutputs, pathsPhysicallyEqual, OUTPUT_SUBDIRS, STALE_SUBDIR }
