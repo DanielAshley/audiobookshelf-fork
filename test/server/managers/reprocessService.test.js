@@ -79,6 +79,31 @@ describe('reprocessService.enqueueReprocessJob (T13.2 shared enqueue)', () => {
     expect(await Database.reprocessJobModel.count()).to.equal(2)
   })
 
+  it('defaults triggeredBy to manual and accepts an explicit auto (T13.3)', async () => {
+    const manual = await enqueueReprocessJob({ libraryItem, userId: user().id })
+    expect(manual.job.triggeredBy).to.equal('manual')
+    await manual.job.update({ status: 'complete', finishedAt: new Date() })
+
+    const auto = await enqueueReprocessJob({ libraryItem, userId: user().id, triggeredBy: 'auto' })
+    expect(auto.job.triggeredBy).to.equal('auto')
+  })
+
+  it('adds the triggeredBy column to a legacy table on boot (ensureTriggeredByColumn)', async () => {
+    // Simulate a pre-T13.3 table: drop the column via raw SQL table rebuild
+    await Database.sequelize.query(`ALTER TABLE reprocessJobs DROP COLUMN triggeredBy`)
+    let [cols] = await Database.sequelize.query(`PRAGMA table_info(reprocessJobs)`)
+    expect(cols.some((c) => c.name === 'triggeredBy')).to.equal(false)
+
+    await Database.reprocessJobModel.ensureTriggeredByColumn(Database.sequelize)
+    ;[cols] = await Database.sequelize.query(`PRAGMA table_info(reprocessJobs)`)
+    expect(cols.some((c) => c.name === 'triggeredBy')).to.equal(true)
+
+    // idempotent second run
+    await Database.reprocessJobModel.ensureTriggeredByColumn(Database.sequelize)
+    const result = await enqueueReprocessJob({ libraryItem, userId: user().id })
+    expect(result.job.triggeredBy).to.equal('manual')
+  })
+
   it('rejects non-book items with an error (no job row)', async () => {
     const result = await enqueueReprocessJob({ libraryItem: { id: 'x', mediaType: 'podcast' }, userId: user().id })
     expect(result.error).to.include('Only book items')

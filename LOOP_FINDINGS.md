@@ -171,3 +171,7 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 ### T13.2 (2026-07-15)
 - [note] The T12.1 "two near-simultaneous enqueues" acceptance check is now a permanent unit test (reprocessService.test.js) instead of a live-only check.
 - none otherwise
+
+### T13.3 (2026-07-15)
+- [note] Decision: userId remains NOT NULL; auto jobs will be attributed to the root user (avoids a SQLite NOT-NULL table rebuild). T13.6 must look up the root user at enqueue time.
+- none otherwise

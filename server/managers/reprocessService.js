@@ -24,12 +24,12 @@ const runSerializedEnqueue = createSerializer()
 /**
  * Enqueue a reprocess job for a library item.
  *
- * @param {{ libraryItem: import('../models/LibraryItem'), userId: string }} args
+ * @param {{ libraryItem: import('../models/LibraryItem'), userId: string, triggeredBy?: ('manual'|'auto') }} args
  * @returns {Promise<{ job?: import('../models/ReprocessJob'), conflictJobId?: (string|null), error?: string }>}
  *          `job` on success; `conflictJobId` when another job is active (409);
  *          `error` for an invalid request (400)
  */
-function enqueueReprocessJob({ libraryItem, userId }) {
+function enqueueReprocessJob({ libraryItem, userId, triggeredBy = 'manual' }) {
   return runSerializedEnqueue(async () => {
     if (libraryItem.mediaType !== 'book') {
       return { error: 'Only book items can be reprocessed' }
@@ -63,6 +63,7 @@ function enqueueReprocessJob({ libraryItem, userId }) {
         userId,
         oldLibraryItemId: libraryItem.id,
         status: 'queued',
+        triggeredBy,
         stage: 'pending staging',
         startedAt: new Date(),
         result: {
@@ -82,7 +83,7 @@ function enqueueReprocessJob({ libraryItem, userId }) {
       throw error
     }
 
-    Logger.info(`[reprocessService] Reprocess queued for "${libraryItem.media?.title || libraryItem.id}" (job ${job.id}) — staging to ${destDir} runs in the background`)
+    Logger.info(`[reprocessService] Reprocess (${triggeredBy}) queued for "${libraryItem.media?.title || libraryItem.id}" (job ${job.id}) — staging to ${destDir} runs in the background`)
     SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id })
     return { job }
   })

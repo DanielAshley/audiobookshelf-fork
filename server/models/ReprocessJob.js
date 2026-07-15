@@ -23,6 +23,8 @@ class ReprocessJob extends Model {
     this.newLibraryItemId
     /** @type {'queued'|'staging'|'processing'|'review'|'fix'|'completing'|'complete'|'failed'} */
     this.status
+    /** @type {'manual'|'auto'} Whether a user clicked Re-process or the auto-fix sweep enqueued it (T13.3) */
+    this.triggeredBy
     /** @type {string|null} Free-text current stage (e.g. 'convert', 'transcribe', 'identify') */
     this.stage
     /** @type {object|null} Matched metadata / pipeline result payload */
@@ -45,6 +47,29 @@ class ReprocessJob extends Model {
 
   /** A job in any of these statuses is "active" — at most one may exist at a time */
   static ACTIVE_STATUSES = ['queued', 'staging', 'processing', 'review', 'fix', 'completing']
+
+  static TRIGGERED_BY = ['manual', 'auto']
+
+  /**
+   * Ensure the `triggeredBy` column exists (T13.3). This fork's server version
+   * is pinned to upstream's, so version-gated migrations never fire on the live
+   * DB — like the T12.1 index, the column is ensured idempotently on every boot
+   * (sync() creates it on fresh DBs; this covers pre-existing tables). The
+   * v2.35.3 migration file performs the same change for migration-driven paths.
+   *
+   * @param {import('sequelize').Sequelize} sequelize
+   */
+  static async ensureTriggeredByColumn(sequelize) {
+    try {
+      const [columns] = await sequelize.query(`PRAGMA table_info(reprocessJobs)`)
+      if (columns.length && !columns.some((c) => c.name === 'triggeredBy')) {
+        await sequelize.query(`ALTER TABLE reprocessJobs ADD COLUMN triggeredBy TEXT NOT NULL DEFAULT 'manual'`)
+        Logger.info('[ReprocessJob] Added triggeredBy column to reprocessJobs')
+      }
+    } catch (error) {
+      Logger.warn(`[ReprocessJob] Could not ensure the triggeredBy column: ${error.message}`)
+    }
+  }
 
   /**
    * Enforce the one-active-job invariant at the DB level (T12.1): a unique
@@ -95,6 +120,12 @@ class ReprocessJob extends Model {
           allowNull: false,
           defaultValue: 'queued',
           validate: { isIn: [ReprocessJob.STATUSES] }
+        },
+        triggeredBy: {
+          type: DataTypes.STRING,
+          allowNull: false,
+          defaultValue: 'manual',
+          validate: { isIn: [ReprocessJob.TRIGGERED_BY] }
         },
         stage: DataTypes.STRING,
         result: DataTypes.JSON,
