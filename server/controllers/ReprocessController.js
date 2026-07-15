@@ -3,6 +3,7 @@ const fs = require('../libs/fsExtra')
 const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
+const { createSerializer } = require('../managers/reprocessLogic')
 
 /**
  * Epic 11 — re-process a book through the book-processor pipeline.
@@ -15,10 +16,16 @@ const SocketAuthority = require('../SocketAuthority')
 
 // Shared handoff volume (mounted into both ABS and abs-book-processor)
 const HANDOFF_NEW_DIR = '/book-processor-handoff/new'
-// A job in any of these states is "active" — only one at a time
-const ACTIVE_STATUSES = ['queued', 'staging', 'processing', 'review', 'fix', 'completing']
 
 class ReprocessController {
+  constructor() {
+    // T12.1: serialize enqueue requests so the active-job check + job create is
+    // atomic within this process (double-clicks / concurrent requests can't both
+    // pass the check). The DB unique partial index `reprocessJobs_one_active`
+    // is the cross-path backstop.
+    this.runSerializedEnqueue = createSerializer()
+  }
+
   /**
    * POST /api/items/:id/reprocess
    * Stage the item into the pipeline and create a queued ReprocessJob. Admin only.
@@ -26,7 +33,17 @@ class ReprocessController {
    * @param {import('express').Request} req — req.libraryItem set by LibraryItemController.middleware
    * @param {import('express').Response} res
    */
-  async enqueue(req, res) {
+  enqueue(req, res) {
+    return this.runSerializedEnqueue(() => this.enqueueImpl(req, res))
+  }
+
+  /**
+   * The actual enqueue body — only ever runs serialized via `enqueue`.
+   *
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   */
+  async enqueueImpl(req, res) {
     if (!req.user?.isAdminOrUp) {
       Logger.warn(`[ReprocessController] Non-admin "${req.user?.username}" attempted to reprocess an item`)
       return res.sendStatus(403)
@@ -38,7 +55,7 @@ class ReprocessController {
     }
 
     // Serialize: refuse if another job is already active
-    const existing = await Database.reprocessJobModel.findOne({ where: { status: ACTIVE_STATUSES } })
+    const existing = await Database.reprocessJobModel.findOne({ where: { status: Database.reprocessJobModel.ACTIVE_STATUSES } })
     if (existing) {
       return res.status(409).json({ error: 'A reprocess job is already in progress', jobId: existing.id })
     }
@@ -71,18 +88,33 @@ class ReprocessController {
       return res.status(500).json({ error: 'Failed to stage book into the pipeline' })
     }
 
-    const job = await Database.reprocessJobModel.create({
-      userId: req.user.id,
-      oldLibraryItemId: libraryItem.id,
-      status: 'queued',
-      stage: 'staged',
-      startedAt: new Date(),
-      result: {
-        stagedDir: destDir,
-        sourcePath: srcPath,
-        title: libraryItem.media?.title || null
+    let job
+    try {
+      job = await Database.reprocessJobModel.create({
+        userId: req.user.id,
+        oldLibraryItemId: libraryItem.id,
+        status: 'queued',
+        stage: 'staged',
+        startedAt: new Date(),
+        result: {
+          stagedDir: destDir,
+          sourcePath: srcPath,
+          title: libraryItem.media?.title || null
+        }
+      })
+    } catch (error) {
+      if (error.name === 'SequelizeUniqueConstraintError') {
+        // DB backstop (T12.1): another active job won the race via a path the
+        // in-process serializer doesn't cover. Clean our staged copy unless it
+        // is the same folder the winning job staged.
+        const active = await Database.reprocessJobModel.findOne({ where: { status: Database.reprocessJobModel.ACTIVE_STATUSES } })
+        if (active?.result?.stagedDir !== destDir) await fs.remove(destDir).catch(() => {})
+        return res.status(409).json({ error: 'A reprocess job is already in progress', jobId: active?.id || null })
       }
-    })
+      Logger.error(`[ReprocessController] Failed to create reprocess job for "${libraryItem.id}":`, error)
+      await fs.remove(destDir).catch(() => {})
+      return res.status(500).json({ error: 'Failed to create reprocess job' })
+    }
 
     Logger.info(`[ReprocessController] Reprocess queued for "${libraryItem.media?.title || libraryItem.id}" (job ${job.id}) — staged to ${destDir}`)
     SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id })

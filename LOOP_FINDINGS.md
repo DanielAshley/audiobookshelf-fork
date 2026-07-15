@@ -99,3 +99,8 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 3. **Permissions** — `book-processor-handoff` and `book-processor-state` are `chmod 777`; tighten to `1001:1001`.
 4. **Behavior note** — same-path reprocess does an in-place rescan that PRESERVES the item id + progress (better than the epic's stated "lose progress" model); delete+recreate only when the corrected path differs.
 5. **Perf** — Whisper-medium on CPU is slow (~9 min/book); consider a smaller model or GPU. Staging copies synchronously in the request (large books block the HTTP call) — could move to the background worker.
+
+### T12.1 (2026-07-14)
+- [note] This session runs on a machine that is NOT the deployment host (no node on PATH, no ABS image/containers, no `/mnt/hdd3` library or `book-processor-handoff`). All verification done via `node:20-bookworm` containers (`npm ci` + mocha + sequelize in-memory harnesses). Runtime/live checks (double-request 409, container rebuild) must be redone on the server box when convenient.
+- [follow-up] The one-active-job DB index also protects the future auto-enqueue path (Epic 13, T13.6) — the T13.2 shared service should reuse `createSerializer()` so manual + auto enqueues share one lock.
+- [risk] If a legacy DB already holds 2+ active jobs, the index creation is skipped with a warning at boot; those rows must be cancelled via the monitor before the DB-level guarantee takes effect.

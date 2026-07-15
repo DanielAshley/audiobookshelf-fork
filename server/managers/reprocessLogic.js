@@ -34,4 +34,24 @@ function computeApplyPaths({ completePath, bookDir, libraryRoot, oldPath }) {
   return { destTop, newBookPath, samePath }
 }
 
-module.exports = { decideStatus, computeApplyPaths }
+/**
+ * Promise-chain serializer (T12.1): `run(fn)` executes `fn` only after every
+ * previously submitted fn has settled, making a check-then-create sequence
+ * atomic within this process. Each call resolves/rejects with its own fn's
+ * outcome; a prior fn's failure never leaks into the next.
+ *
+ * @returns {<T>(fn: () => Promise<T>) => Promise<T>}
+ */
+function createSerializer() {
+  let chain = Promise.resolve()
+  return function run(fn) {
+    const result = chain.then(fn, fn)
+    chain = result.then(
+      () => {},
+      () => {}
+    )
+    return result
+  }
+}
+
+module.exports = { decideStatus, computeApplyPaths, createSerializer }

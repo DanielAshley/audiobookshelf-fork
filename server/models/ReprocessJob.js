@@ -1,4 +1,5 @@
 const { DataTypes, Model } = require('sequelize')
+const Logger = require('../Logger')
 
 /**
  * A "re-process this book through the book-processor pipeline" job (Epic 11).
@@ -41,6 +42,30 @@ class ReprocessJob extends Model {
   }
 
   static STATUSES = ['queued', 'staging', 'processing', 'review', 'fix', 'completing', 'complete', 'failed']
+
+  /** A job in any of these statuses is "active" — at most one may exist at a time */
+  static ACTIVE_STATUSES = ['queued', 'staging', 'processing', 'review', 'fix', 'completing']
+
+  /**
+   * Enforce the one-active-job invariant at the DB level (T12.1): a unique
+   * partial index over a constant expression, so a second INSERT (or UPDATE)
+   * into an active status fails with a unique-constraint error no matter which
+   * code path attempts it. Idempotent; called on every boot after model sync.
+   *
+   * If existing rows already violate the invariant (legacy stuck jobs), the
+   * index cannot be created — warn and skip rather than fail the boot; the
+   * in-process enqueue serializer still guards the normal path.
+   *
+   * @param {import('sequelize').Sequelize} sequelize
+   */
+  static async ensureSingleActiveJobIndex(sequelize) {
+    const statuses = ReprocessJob.ACTIVE_STATUSES.map((s) => `'${s}'`).join(', ')
+    try {
+      await sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS reprocessJobs_one_active ON reprocessJobs ((1)) WHERE status IN (${statuses})`)
+    } catch (error) {
+      Logger.warn(`[ReprocessJob] Could not create the one-active-job unique index (multiple active jobs already exist?): ${error.message}`)
+    }
+  }
 
   /**
    * @param {import('../Database').sequelize} sequelize

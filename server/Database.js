@@ -212,6 +212,10 @@ class Database {
 
     await this.addTriggers()
 
+    // One-active-reprocess-job unique partial index (T12.1) — raw SQL, so it is
+    // ensured here after sync rather than declared on the model.
+    await this.models.reprocessJob.ensureSingleActiveJobIndex(this.sequelize)
+
     await this.loadData()
 
     Logger.info(`[Database] running ANALYZE`)
