@@ -81,6 +81,40 @@ function validateCorrectedItem({ audioFileCount, totalDuration }) {
 }
 
 /**
+ * Stuck-job bounds (T12.6). A wedged job blocks every future enqueue (one
+ * active job at a time), so it must eventually be auto-failed:
+ * - queued/staging/processing: bounded by wall-clock age (the pipeline
+ *   legitimately takes ~30 min/book — Whisper + LLM retries — so the limit is
+ *   deliberately generous).
+ * - completing: bounded by apply attempts (a normal apply failure marks the
+ *   job failed itself; repeated attempts only happen when the apply crashes
+ *   mid-way, e.g. a process restart, leaving the status at `completing`).
+ */
+const DEFAULT_JOB_LIMITS = {
+  maxPipelineAgeMs: 3 * 60 * 60 * 1000, // 3h for queued/staging/processing
+  maxApplyAttempts: 3 // for completing
+}
+
+/**
+ * Should this job be auto-failed as stuck? Pure — caller supplies the clock.
+ *
+ * @param {{ status: string, startedAtMs: (number|null|undefined), applyAttempts: (number|null|undefined), nowMs: number, limits?: typeof DEFAULT_JOB_LIMITS }} args
+ * @returns {{ expired: boolean, reason: (string|null) }}
+ */
+function checkJobTimeout({ status, startedAtMs, applyAttempts, nowMs, limits = DEFAULT_JOB_LIMITS }) {
+  if (status === 'completing') {
+    if ((applyAttempts || 0) >= limits.maxApplyAttempts) {
+      return { expired: true, reason: `Apply did not succeed after ${limits.maxApplyAttempts} attempts` }
+    }
+    return { expired: false, reason: null }
+  }
+  if (['queued', 'staging', 'processing'].includes(status) && startedAtMs && nowMs - startedAtMs > limits.maxPipelineAgeMs) {
+    return { expired: true, reason: `Job exceeded the ${Math.round(limits.maxPipelineAgeMs / 3600000)}h pipeline time limit` }
+  }
+  return { expired: false, reason: null }
+}
+
+/**
  * Promise-chain serializer (T12.1): `run(fn)` executes `fn` only after every
  * previously submitted fn has settled, making a check-then-create sequence
  * atomic within this process. Each call resolves/rejects with its own fn's
@@ -100,4 +134,4 @@ function createSerializer() {
   }
 }
 
-module.exports = { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer, isPathWithin, validateCorrectedItem }
+module.exports = { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, createSerializer, isPathWithin, validateCorrectedItem, DEFAULT_JOB_LIMITS }

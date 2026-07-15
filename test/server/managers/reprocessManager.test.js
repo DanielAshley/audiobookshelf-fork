@@ -4,7 +4,7 @@ const expect = chai.expect
 const Path = require('path')
 const Os = require('os')
 const fs = require('../../../server/libs/fsExtra')
-const { decideStatus, computeApplyPaths, checkOutputMarker, createSerializer, isPathWithin, validateCorrectedItem } = require('../../../server/managers/reprocessLogic')
+const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, createSerializer, isPathWithin, validateCorrectedItem, DEFAULT_JOB_LIMITS } = require('../../../server/managers/reprocessLogic')
 const { quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
 
 describe('reprocessLogic', () => {
@@ -175,6 +175,44 @@ describe('reprocessLogic', () => {
       const quarantined = await quarantineStaleOutputs(handoff)
       expect(quarantined).to.deep.equal([])
       expect(await fs.pathExists(Path.join(handoff, 'new', 'Being Staged'))).to.equal(true)
+    })
+  })
+
+  describe('checkJobTimeout (T12.6 stuck-job recovery)', () => {
+    const HOUR = 60 * 60 * 1000
+    const now = 1_800_000_000_000
+
+    it('processing within the age limit → not expired', () => {
+      const r = checkJobTimeout({ status: 'processing', startedAtMs: now - 2 * HOUR, applyAttempts: 0, nowMs: now })
+      expect(r.expired).to.equal(false)
+    })
+
+    it('processing past the age limit → expired', () => {
+      const r = checkJobTimeout({ status: 'processing', startedAtMs: now - 4 * HOUR, applyAttempts: 0, nowMs: now })
+      expect(r.expired).to.equal(true)
+      expect(r.reason).to.include('time limit')
+    })
+
+    it('queued/staging are also age-bounded', () => {
+      expect(checkJobTimeout({ status: 'queued', startedAtMs: now - 4 * HOUR, nowMs: now }).expired).to.equal(true)
+      expect(checkJobTimeout({ status: 'staging', startedAtMs: now - 4 * HOUR, nowMs: now }).expired).to.equal(true)
+    })
+
+    it('completing is bounded by apply attempts, not age', () => {
+      const old = now - 24 * HOUR
+      expect(checkJobTimeout({ status: 'completing', startedAtMs: old, applyAttempts: 0, nowMs: now }).expired).to.equal(false)
+      expect(checkJobTimeout({ status: 'completing', startedAtMs: old, applyAttempts: DEFAULT_JOB_LIMITS.maxApplyAttempts, nowMs: now }).expired).to.equal(true)
+    })
+
+    it('review/fix (waiting on a human) and terminal statuses never expire', () => {
+      const old = now - 100 * HOUR
+      for (const status of ['review', 'fix', 'complete', 'failed']) {
+        expect(checkJobTimeout({ status, startedAtMs: old, applyAttempts: 99, nowMs: now }).expired).to.equal(false, status)
+      }
+    })
+
+    it('missing startedAt → never age-expired', () => {
+      expect(checkJobTimeout({ status: 'processing', startedAtMs: null, nowMs: now }).expired).to.equal(false)
     })
   })
 

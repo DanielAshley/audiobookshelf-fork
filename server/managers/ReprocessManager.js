@@ -4,7 +4,7 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
-const { decideStatus, computeApplyPaths, checkOutputMarker, isPathWithin, validateCorrectedItem } = require('./reprocessLogic')
+const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, isPathWithin, validateCorrectedItem } = require('./reprocessLogic')
 const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook } = require('./reprocessHandoff')
 
 /**
@@ -53,8 +53,22 @@ class ReprocessManager {
         order: [['createdAt', 'ASC']]
       })
       if (!job) return
-      if (job.status === 'completing') await this.applyCompleted(job)
-      else await this.advance(job)
+
+      // Stuck-job recovery (T12.6): a wedged job would otherwise 409 every
+      // future enqueue forever (and re-run the apply every tick).
+      const timeout = checkJobTimeout({
+        status: job.status,
+        startedAtMs: job.startedAt?.getTime(),
+        applyAttempts: job.result?.applyAttempts,
+        nowMs: Date.now()
+      })
+      if (timeout.expired) return await this.failStuckJob(job, timeout.reason)
+
+      if (job.status === 'completing') {
+        // Count the attempt BEFORE applying so a crash mid-apply is still bounded
+        await job.update({ result: { ...(job.result || {}), applyAttempts: (job.result?.applyAttempts || 0) + 1 } })
+        await this.applyCompleted(job)
+      } else await this.advance(job)
     } finally {
       this.ticking = false
     }
@@ -233,6 +247,20 @@ class ReprocessManager {
     await job.update({ status: 'complete', stage: 'complete', newLibraryItemId: newItem.id, finishedAt: new Date(), error: null })
     SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete' })
     Logger.info(`[ReprocessManager] Job ${job.id}: applied — old item ${oldItem.id} replaced by new item ${newItem.id} at ${newBookPath}`)
+  }
+
+  /**
+   * Auto-fail a stuck job (T12.6), quarantining anything it left in the
+   * handoff dirs (staged input in new/, any recorded outputs) so the next job
+   * starts from clean scratch dirs. The library item is untouched.
+   */
+  async failStuckJob(job, reason) {
+    Logger.error(`[ReprocessManager] Job ${job.id} auto-failed as stuck: ${reason}`)
+    for (const p of [job.result?.stagedDir, job.result?.completePath, job.result?.reviewPath, job.result?.fixPath]) {
+      if (p && (await fs.pathExists(p))) await quarantineEntry(p)
+    }
+    await job.update({ status: 'failed', error: reason, finishedAt: new Date() })
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed' })
   }
 
   /** Find the deepest directory under `root` that directly contains an audio file. */

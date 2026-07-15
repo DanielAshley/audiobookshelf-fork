@@ -121,3 +121,7 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 ### T12.5 (2026-07-15)
 - [note] On success the whole complete/<Author> scratch is still drained; if a multi-book author output ever appears (pipeline processes one book per job today), only the active book is placed — the rest is removed with the scratch. Serialization makes this a non-issue now.
 - none otherwise
+
+### T12.6 (2026-07-15)
+- [question] review/fix jobs block new enqueues until manually resolved/cancelled (existing design). If that ever bites, add an age bound for them too — deliberately NOT done now since they represent "needs human attention".
+- none otherwise
