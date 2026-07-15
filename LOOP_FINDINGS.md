@@ -185,3 +185,6 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 ### T13.6 (2026-07-15)
 - [note] Auto jobs are attributed to the root user; the monitor's per-job user display will show root for auto fixes (the T13.8 badge makes the distinction visible).
 - [risk] The idle sweep runs the detector every ≥2 min while enabled; on very large libraries the json_array_length scan is a books full-table scan — acceptable at 1000+ books, revisit only if it ever shows in profiles.
+
+### T13.7 (2026-07-15)
+- none

@@ -173,8 +173,14 @@ class Server {
 
     const libraries = await Database.libraryModel.getAllWithFolders()
     await this.cronManager.init(libraries)
-    // Wire post-scan hook so library scans trigger debounced suggestion refresh
-    LibraryScanner.postScanHook = this.cronManager.triggerSuggestionRefresh.bind(this.cronManager)
+    // Wire post-scan hook: library scans trigger the debounced suggestion
+    // refresh AND an immediate auto-fix sweep (T13.7) — a scan is exactly when
+    // newly imported multi-file (broken) books surface.
+    const triggerSuggestionRefresh = this.cronManager.triggerSuggestionRefresh.bind(this.cronManager)
+    LibraryScanner.postScanHook = () => {
+      triggerSuggestionRefresh()
+      ReprocessManager.requestAutoSweep()
+    }
     this.apiCacheManager.init()
     ReprocessManager.init()
 
