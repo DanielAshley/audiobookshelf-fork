@@ -6,7 +6,7 @@ const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 const Watcher = require('../Watcher')
 const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, isPathWithin, validateCorrectedItem } = require('./reprocessLogic')
-const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook } = require('./reprocessHandoff')
+const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook, readLastLines } = require('./reprocessHandoff')
 
 /**
  * Epic 11 — autonomous orchestration of reprocess jobs.
@@ -312,14 +312,13 @@ class ReprocessManager {
     }
   }
 
-  /** Last `n` lines of the shared pipeline log, for capture/monitoring. */
-  async tailLog(n) {
-    try {
-      const text = await fs.readFile(Path.join(HANDOFF, 'audiobooks.log'), 'utf8')
-      return text.split('\n').slice(-n).join('\n')
-    } catch {
-      return null
-    }
+  /**
+   * Last `n` lines of the shared pipeline log, for capture/monitoring.
+   * Bounded read (T12.9): only the file's final ~64KB is ever loaded — the log
+   * is unbounded/append-only, so a whole-file read would grow without limit.
+   */
+  tailLog(n) {
+    return readLastLines(Path.join(HANDOFF, 'audiobooks.log'), n)
   }
 }
 

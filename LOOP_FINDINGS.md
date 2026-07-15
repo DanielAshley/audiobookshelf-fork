@@ -133,3 +133,6 @@ Append-only log maintained by the todo-loop (see `LOOP_TASK.md` §4 / §4.5).
 ### T12.8 (2026-07-15)
 - [note] test/server/models/ is a new test dir (first model-level DB test); reuses the in-memory-sqlite bootstrap from LibraryItemController.test.js.
 - none otherwise
+
+### T12.9 (2026-07-15)
+- none

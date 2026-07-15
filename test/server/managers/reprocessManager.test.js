@@ -5,7 +5,7 @@ const Path = require('path')
 const Os = require('os')
 const fs = require('../../../server/libs/fsExtra')
 const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, createSerializer, isPathWithin, validateCorrectedItem, DEFAULT_JOB_LIMITS } = require('../../../server/managers/reprocessLogic')
-const { quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
+const { quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
 
 describe('reprocessLogic', () => {
   describe('decideStatus (job state machine)', () => {
@@ -175,6 +175,43 @@ describe('reprocessLogic', () => {
       const quarantined = await quarantineStaleOutputs(handoff)
       expect(quarantined).to.deep.equal([])
       expect(await fs.pathExists(Path.join(handoff, 'new', 'Being Staged'))).to.equal(true)
+    })
+  })
+
+  describe('readLastLines (T12.9 bounded log tail)', () => {
+    let base
+
+    beforeEach(async () => {
+      base = await fs.mkdtemp(Path.join(Os.tmpdir(), 'reprocess-tail-'))
+    })
+
+    afterEach(async () => {
+      await fs.remove(base)
+    })
+
+    it('returns the exact last N lines of a file much larger than the read window', async () => {
+      const logPath = Path.join(base, 'audiobooks.log')
+      const lines = []
+      for (let i = 1; i <= 200000; i++) lines.push(`[2026-07-15] line number ${i} with some typical log padding text`)
+      await fs.writeFile(logPath, lines.join('\n'))
+      const { size } = await fs.stat(logPath)
+      expect(size).to.be.greaterThan(10 * 1024 * 1024) // >10MB — far beyond the 64KB window
+
+      const tail = await readLastLines(logPath, 60)
+      expect(tail.split('\n')).to.have.length(60)
+      expect(tail.split('\n')[0]).to.equal(lines[lines.length - 60])
+      expect(tail.split('\n')[59]).to.equal(lines[lines.length - 1])
+    })
+
+    it('handles files smaller than the window (returns all/last lines, no partial-line drop)', async () => {
+      const logPath = Path.join(base, 'small.log')
+      await fs.writeFile(logPath, 'one\ntwo\nthree')
+      expect(await readLastLines(logPath, 60)).to.equal('one\ntwo\nthree')
+      expect(await readLastLines(logPath, 2)).to.equal('two\nthree')
+    })
+
+    it('returns null for a missing file', async () => {
+      expect(await readLastLines(Path.join(base, 'nope.log'), 60)).to.equal(null)
     })
   })
 

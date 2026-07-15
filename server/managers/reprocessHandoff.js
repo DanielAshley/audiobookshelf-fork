@@ -111,4 +111,29 @@ async function pathsPhysicallyEqual(pathA, pathB) {
   }
 }
 
-module.exports = { quarantineEntry, quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, OUTPUT_SUBDIRS, STALE_SUBDIR }
+/**
+ * Read only the LAST `lineCount` lines of a file, bounded to the final
+ * `maxBytes` (T12.9) — the pipeline log is unbounded and append-only, so a
+ * whole-file read grows without limit over the deployment's lifetime.
+ *
+ * @param {string} filePath
+ * @param {number} lineCount
+ * @param {number} [maxBytes]
+ * @returns {Promise<string|null>} the tail, or null when unreadable
+ */
+async function readLastLines(filePath, lineCount, maxBytes = 64 * 1024) {
+  try {
+    const { size } = await fs.stat(filePath)
+    const start = Math.max(0, size - maxBytes)
+    let text = ''
+    for await (const chunk of fs.createReadStream(filePath, { start, encoding: 'utf8' })) text += chunk
+    let lines = text.split('\n')
+    // When reading from mid-file the first line is almost certainly partial — drop it
+    if (start > 0 && lines.length) lines = lines.slice(1)
+    return lines.slice(-lineCount).join('\n')
+  } catch {
+    return null
+  }
+}
+
+module.exports = { quarantineEntry, quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, OUTPUT_SUBDIRS, STALE_SUBDIR }
