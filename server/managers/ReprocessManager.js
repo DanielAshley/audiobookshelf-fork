@@ -7,6 +7,8 @@ const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 const Watcher = require('../Watcher')
 const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, isPathWithin, validateCorrectedItem } = require('./reprocessLogic')
 const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, stageBookForPipeline } = require('./reprocessHandoff')
+const { enqueueReprocessJob } = require('./reprocessService')
+const { findBrokenBookItems } = require('../utils/brokenBookDetector')
 
 /**
  * Epic 11 — autonomous orchestration of reprocess jobs.
@@ -28,11 +30,22 @@ const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook, readLastLines
 const HANDOFF = '/book-processor-handoff'
 const POLL_INTERVAL_MS = 20000
 const LOG_TAIL_LINES = 60
+// Idle auto-fix sweeps are throttled: the detector query need not run every 20s tick
+const AUTO_SWEEP_INTERVAL_MS = 2 * 60 * 1000
 
 class ReprocessManager {
   constructor() {
     this.interval = null
     this.ticking = false
+    this.nextAutoSweepAt = 0
+  }
+
+  /**
+   * Ask for an auto-fix sweep on the next tick, bypassing the idle throttle
+   * (used by the post-scan hook, T13.7).
+   */
+  requestAutoSweep() {
+    this.nextAutoSweepAt = 0
   }
 
   init() {
@@ -53,7 +66,11 @@ class ReprocessManager {
         where: { status: ['queued', 'staging', 'processing', 'completing'] },
         order: [['createdAt', 'ASC']]
       })
-      if (!job) return
+      if (!job) {
+        // Queue is idle — the auto-fix sweep may enqueue the next broken book (T13.6)
+        await this.maybeAutoEnqueue()
+        return
+      }
 
       // Stuck-job recovery (T12.6): a wedged job would otherwise 409 every
       // future enqueue forever (and re-run the apply every tick).
@@ -272,6 +289,42 @@ class ReprocessManager {
     await job.update({ status: 'complete', stage: 'complete', newLibraryItemId: newItem.id, finishedAt: new Date(), error: null })
     SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete' })
     Logger.info(`[ReprocessManager] Job ${job.id}: applied — old item ${oldItem.id} replaced by new item ${newItem.id} at ${newBookPath}`)
+  }
+
+  /**
+   * Auto-fix sweep (T13.6): when `autoFixMultiFileBooks` is on and no job is
+   * active, enqueue the oldest eligible broken book (2+ audio files in one
+   * directory) through the shared enqueue service as `triggeredBy='auto'`,
+   * attributed to the root user. One item per sweep — the queue stays
+   * serialized. Setting off → strictly nothing happens.
+   */
+  async maybeAutoEnqueue() {
+    if (!Database.serverSettings?.autoFixMultiFileBooks) return
+    if (Date.now() < this.nextAutoSweepAt) return
+    this.nextAutoSweepAt = Date.now() + AUTO_SWEEP_INTERVAL_MS
+
+    const candidates = await findBrokenBookItems()
+    if (!candidates.length) return
+
+    const rootUser = await Database.userModel.findOne({ where: { type: 'root' } })
+    if (!rootUser) {
+      Logger.error('[ReprocessManager] Auto-fix: no root user found to attribute the job to — skipping')
+      return
+    }
+
+    const item = await Database.libraryItemModel.getExpandedById(candidates[0].id)
+    if (!item) return
+
+    const numAudioFiles = item.media?.audioFiles?.length
+    Logger.info(`[ReprocessManager] Auto-fix: "${item.media?.title || item.id}" has ${numAudioFiles} audio files in one directory (${candidates.length} broken book(s) total) — enqueueing re-process`)
+    const result = await enqueueReprocessJob({ libraryItem: item, userId: rootUser.id, triggeredBy: 'auto' })
+    if (result.job) {
+      Logger.info(`[ReprocessManager] Auto-fix job ${result.job.id} queued for item ${item.id}`)
+    } else if (result.conflictJobId !== undefined) {
+      Logger.info(`[ReprocessManager] Auto-fix enqueue skipped — job ${result.conflictJobId} became active first`)
+    } else if (result.error) {
+      Logger.error(`[ReprocessManager] Auto-fix enqueue failed: ${result.error}`)
+    }
   }
 
   /**
