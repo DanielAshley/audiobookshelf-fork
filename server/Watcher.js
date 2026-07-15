@@ -36,8 +36,8 @@ class FolderWatcher extends EventEmitter {
     this.ignoreDirs = []
     /** @type {string[]} */
     this.pendingDirsToRemoveFromIgnore = []
-    /** @type {NodeJS.Timeout} */
-    this.removeFromIgnoreTimer = null
+    /** @type {Map<string, NodeJS.Timeout>} One delayed-removal timer per path — a single shared timer would drop all but the last pending removal, leaving earlier dirs ignored forever (T12.7) */
+    this.removeFromIgnoreTimers = new Map()
 
     this.disabled = false
   }
@@ -416,14 +416,18 @@ class FolderWatcher extends EventEmitter {
       this.pendingDirsToRemoveFromIgnore.push(path)
     }
 
-    clearTimeout(this.removeFromIgnoreTimer)
-    this.removeFromIgnoreTimer = setTimeout(() => {
-      if (this.pendingDirsToRemoveFromIgnore.includes(path)) {
-        this.pendingDirsToRemoveFromIgnore = this.pendingDirsToRemoveFromIgnore.filter((p) => p !== path)
-        Logger.debug(`[Watcher] removeIgnoreDir: No longer ignoring directory "${path}"`)
-        this.ignoreDirs = this.ignoreDirs.filter((p) => p !== path)
-      }
-    }, 5000)
+    clearTimeout(this.removeFromIgnoreTimers.get(path))
+    this.removeFromIgnoreTimers.set(
+      path,
+      setTimeout(() => {
+        this.removeFromIgnoreTimers.delete(path)
+        if (this.pendingDirsToRemoveFromIgnore.includes(path)) {
+          this.pendingDirsToRemoveFromIgnore = this.pendingDirsToRemoveFromIgnore.filter((p) => p !== path)
+          Logger.debug(`[Watcher] removeIgnoreDir: No longer ignoring directory "${path}"`)
+          this.ignoreDirs = this.ignoreDirs.filter((p) => p !== path)
+        }
+      }, 5000)
+    )
   }
 }
 module.exports = new FolderWatcher()

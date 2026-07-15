@@ -4,6 +4,7 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
+const Watcher = require('../Watcher')
 const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, isPathWithin, validateCorrectedItem } = require('./reprocessLogic')
 const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook } = require('./reprocessHandoff')
 
@@ -174,6 +175,26 @@ class ReprocessManager {
       Logger.info(`[ReprocessManager] Job ${job.id}: "${oldPath}" and "${newBookPath}" are the same physical folder (symlink/case-insensitive mount) — applying in place`)
     }
 
+    // Watcher quiescing (T12.7): the copy + old-folder removal below happen in
+    // the live library root — ignore both paths for the duration so the folder
+    // watcher can't fire scanFilesChanged concurrently with our own scan
+    // (duplicate item / in-place rescan collision). removeIgnoreDir keeps the
+    // ignore for a further 5s, absorbing the watcher's delayed events.
+    Watcher.addIgnoreDir(newBookPath)
+    Watcher.addIgnoreDir(oldPath)
+    try {
+      await this.applyPlacementAndScan(job, { fail, completePath, bookDir, oldItem, oldPath, library, folder, newBookPath, samePath })
+    } finally {
+      Watcher.removeIgnoreDir(newBookPath)
+      Watcher.removeIgnoreDir(oldPath)
+    }
+  }
+
+  /**
+   * The destructive half of applyCompleted — runs with the watcher ignoring
+   * the target paths (T12.7).
+   */
+  async applyPlacementAndScan(job, { fail, completePath, bookDir, oldItem, oldPath, library, folder, newBookPath, samePath }) {
     // Place only the corrected BOOK dir (T12.5) — an existing author folder's
     // sibling books are never merged into/overwritten; a pre-existing
     // destination (different-path apply) is a collision → fail, old item intact.
