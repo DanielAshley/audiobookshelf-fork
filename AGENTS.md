@@ -53,7 +53,11 @@ on and the next sweep will pick the book back up. Nothing to restore by hand.
 
 - `origin` = GitLab `DanielAshley/audiobookshelf` (primary; auto-mirrors to the
   GitHub fork). Active development happens on the `todo` branch.
-- `main` tracks upstream stable release tags only — see
-  `scripts/update-to-latest-release.sh`.
+- `main` is the fork's **mainline** — it carries the custom-metadata-updater /
+  reprocess work. `todo` is promoted into `main` (fast-forward) when a batch of
+  work is ready. **Do NOT hard-reset `main` to a bare upstream tag** — that
+  wipes the fork. To take a new upstream release, run
+  `scripts/update-to-latest-release.sh`, which now *merges* the release tag into
+  `main` (preserving fork commits), never resets it.
 - Run the server test suite before committing server changes:
   `npx mocha "test/server/**/*.test.js"`.
