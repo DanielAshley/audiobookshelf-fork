@@ -69,12 +69,22 @@ class ReprocessController {
    */
   async listActive(req, res) {
     if (!req.user?.isAdminOrUp) return res.sendStatus(403)
-    const jobs = await Database.reprocessJobModel.findAll({
-      where: { status: Database.reprocessJobModel.ACTIVE_STATUSES },
-      attributes: ['id', 'oldLibraryItemId', 'status', 'stage', 'triggeredBy'],
-      order: [['createdAt', 'ASC']]
-    })
-    res.json({ jobs })
+    try {
+      // NON_TERMINAL_STATUSES (queued + in-pipeline) — a queued book is still
+      // "being reprocessed" from the client indicator's point of view.
+      const jobs = await Database.reprocessJobModel.findAll({
+        where: { status: Database.reprocessJobModel.NON_TERMINAL_STATUSES },
+        attributes: ['id', 'oldLibraryItemId', 'status', 'stage', 'triggeredBy'],
+        order: [['createdAt', 'ASC']]
+      })
+      res.json({ jobs })
+    } catch (error) {
+      // This endpoint fires on every client socket connect — an unhandled
+      // rejection here would be an unhandled promise rejection at the process
+      // level, not just a failed request, so it MUST be caught.
+      Logger.error('[ReprocessController] Failed to list active reprocess jobs:', error)
+      res.status(500).json({ error: 'Failed to list active reprocess jobs' })
+    }
   }
 
   /** Remove a job's leftover handoff folders (staged input + review/fix output), if recorded. */
