@@ -110,6 +110,16 @@
             </ui-tooltip>
           </div>
 
+          <div role="article" :aria-label="$strings.LabelSettingsAutoFixMissingCoversHelp" class="flex items-center py-2">
+            <ui-toggle-switch :label="$strings.LabelSettingsAutoFixMissingCovers" v-model="newServerSettings.autoFixMissingCovers" :disabled="updatingServerSettings" @input="(val) => updateSettingsKey('autoFixMissingCovers', val)" />
+            <ui-tooltip aria-hidden="true" :text="$strings.LabelSettingsAutoFixMissingCoversHelp">
+              <p class="pl-4">
+                <span id="settings-auto-fix-missing-covers">{{ $strings.LabelSettingsAutoFixMissingCovers }}</span>
+                <span class="material-symbols icon-text">info</span>
+              </p>
+            </ui-tooltip>
+          </div>
+
           <div class="pt-4">
             <h2 class="font-semibold">{{ $strings.HeaderSettingsAI }}</h2>
           </div>

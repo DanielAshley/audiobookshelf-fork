@@ -45,8 +45,20 @@ class ReprocessJob extends Model {
 
   static STATUSES = ['queued', 'staging', 'processing', 'review', 'fix', 'completing', 'complete', 'failed']
 
-  /** A job in any of these statuses is "active" — at most one may exist at a time */
-  static ACTIVE_STATUSES = ['queued', 'staging', 'processing', 'review', 'fix', 'completing']
+  /**
+   * A job actually occupying the book-processor pipeline. AT MOST ONE may exist
+   * at a time (enforced by the one-in-pipeline DB index) because output
+   * correlation relies on a single book being in flight. `queued` is NOT here:
+   * it is the waiting line and many may exist (the reprocess queue).
+   */
+  static IN_PIPELINE_STATUSES = ['staging', 'processing', 'review', 'fix', 'completing']
+
+  /**
+   * Every non-terminal status: waiting in line (`queued`) or in the pipeline.
+   * Used to dedup (an item already queued/in-flight is not re-enqueued) and to
+   * drive the live "being reprocessed" indicator.
+   */
+  static NON_TERMINAL_STATUSES = ['queued', ...ReprocessJob.IN_PIPELINE_STATUSES]
 
   static TRIGGERED_BY = ['manual', 'auto']
 
@@ -72,10 +84,15 @@ class ReprocessJob extends Model {
   }
 
   /**
-   * Enforce the one-active-job invariant at the DB level (T12.1): a unique
-   * partial index over a constant expression, so a second INSERT (or UPDATE)
-   * into an active status fails with a unique-constraint error no matter which
-   * code path attempts it. Idempotent; called on every boot after model sync.
+   * Enforce the one-IN-PIPELINE-job invariant at the DB level (T12.1): a unique
+   * partial index over a constant expression, so a second row entering an
+   * in-pipeline status fails with a unique-constraint error no matter which
+   * code path attempts it. `queued` is excluded, so the waiting line (the
+   * reprocess queue) may hold many jobs. Idempotent; called on every boot.
+   *
+   * The index is dropped and recreated so its predicate always matches the
+   * current IN_PIPELINE_STATUSES (a prior build of this fork indexed `queued`
+   * too — leaving that stale index would wrongly cap the queue at one).
    *
    * If existing rows already violate the invariant (legacy stuck jobs), the
    * index cannot be created — warn and skip rather than fail the boot; the
@@ -84,11 +101,12 @@ class ReprocessJob extends Model {
    * @param {import('sequelize').Sequelize} sequelize
    */
   static async ensureSingleActiveJobIndex(sequelize) {
-    const statuses = ReprocessJob.ACTIVE_STATUSES.map((s) => `'${s}'`).join(', ')
+    const statuses = ReprocessJob.IN_PIPELINE_STATUSES.map((s) => `'${s}'`).join(', ')
     try {
-      await sequelize.query(`CREATE UNIQUE INDEX IF NOT EXISTS reprocessJobs_one_active ON reprocessJobs ((1)) WHERE status IN (${statuses})`)
+      await sequelize.query(`DROP INDEX IF EXISTS reprocessJobs_one_active`)
+      await sequelize.query(`CREATE UNIQUE INDEX reprocessJobs_one_active ON reprocessJobs ((1)) WHERE status IN (${statuses})`)
     } catch (error) {
-      Logger.warn(`[ReprocessJob] Could not create the one-active-job unique index (multiple active jobs already exist?): ${error.message}`)
+      Logger.warn(`[ReprocessJob] Could not create the one-in-pipeline-job unique index (multiple in-pipeline jobs already exist?): ${error.message}`)
     }
   }
 

@@ -756,8 +756,9 @@ export default {
           if (!confirmed) return
           this.$axios
             .$post(`/api/items/${this.libraryItemId}/reprocess`)
-            .then(() => {
-              this.$toast.success(this.$strings.ToastReprocessQueued)
+            .then((data) => {
+              // Jobs queue and drain one at a time; alreadyQueued = this book was already waiting/in-flight
+              this.$toast.success(data?.alreadyQueued ? this.$strings.ToastReprocessAlreadyQueued : this.$strings.ToastReprocessQueued)
               // Surface/track the job on the reprocess monitor (T11.8)
               this.$router.push('/config/reprocess')
             })

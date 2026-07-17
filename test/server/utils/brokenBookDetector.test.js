@@ -4,7 +4,7 @@ const sinon = require('sinon')
 
 const Database = require('../../../server/Database')
 const Logger = require('../../../server/Logger')
-const { findBrokenBookItems, decideEligibility, MAX_FAILED_AUTO_ATTEMPTS } = require('../../../server/utils/brokenBookDetector')
+const { findBrokenBookItems, findCoverlessBookItems, decideEligibility, MAX_FAILED_AUTO_ATTEMPTS } = require('../../../server/utils/brokenBookDetector')
 
 describe('brokenBookDetector (T13.5)', () => {
   describe('decideEligibility (pure rules)', () => {
@@ -112,6 +112,56 @@ describe('brokenBookDetector (T13.5)', () => {
 
       const items = await findBrokenBookItems()
       expect(items.map((i) => i.id)).to.deep.equal([item.id])
+    })
+  })
+
+  describe('findCoverlessBookItems (missing-cover detection)', () => {
+    let library, folder
+
+    const makeBook = async (title, { coverPath = null, embeddedCoverArt = null } = {}) => {
+      const audioFiles = [{ index: 0, ino: '0', duration: 100, embeddedCoverArt, metadata: { filename: 'f0.mp3' } }]
+      const book = await Database.bookModel.create({ title, coverPath, audioFiles, tags: [], narrators: [], genres: [], chapters: [] })
+      return Database.libraryItemModel.create({ mediaId: book.id, mediaType: 'book', libraryId: library.id, libraryFolderId: folder.id, path: `/audiobooks/Author/${title}` })
+    }
+
+    beforeEach(async () => {
+      global.ServerSettings = {}
+      Database.sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false })
+      Database.sequelize.uppercaseFirst = (str) => (str ? `${str[0].toUpperCase()}${str.substr(1)}` : '')
+      await Database.buildModels()
+      sinon.stub(Logger, 'warn')
+      library = await Database.libraryModel.create({ name: 'L1', mediaType: 'book' })
+      folder = await Database.libraryFolderModel.create({ path: '/audiobooks', libraryId: library.id })
+    })
+
+    afterEach(async () => {
+      sinon.restore()
+      await Database.sequelize.sync({ force: true })
+    })
+
+    it('returns books with no coverPath AND no embedded art, oldest first', async () => {
+      const coverlessOld = await makeBook('Coverless Old')
+      const coverlessNew = await makeBook('Coverless New')
+      await makeBook('Has File Cover', { coverPath: '/audiobooks/Author/Has File Cover/cover.jpg' })
+      await makeBook('Has Embedded', { embeddedCoverArt: 'jpeg' })
+
+      const items = await findCoverlessBookItems()
+      expect(items.map((i) => i.id)).to.deep.equal([coverlessOld.id, coverlessNew.id])
+    })
+
+    it('treats empty-string coverPath as no cover', async () => {
+      const item = await makeBook('Empty Cover Path', { coverPath: '' })
+      const items = await findCoverlessBookItems()
+      expect(items.map((i) => i.id)).to.deep.equal([item.id])
+    })
+
+    it('skips a cover-less book that already hit the auto-fix attempt cap', async () => {
+      const item = await makeBook('Coverless Capped')
+      for (let i = 0; i < MAX_FAILED_AUTO_ATTEMPTS; i++) {
+        await Database.reprocessJobModel.create({ userId: '00000000-0000-4000-8000-00000000aaaa', oldLibraryItemId: item.id, triggeredBy: 'auto', status: 'failed' })
+      }
+      const items = await findCoverlessBookItems()
+      expect(items).to.have.length(0)
     })
   })
 })

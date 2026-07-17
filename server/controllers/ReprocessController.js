@@ -35,10 +35,9 @@ class ReprocessController {
     try {
       const result = await enqueueReprocessJob({ libraryItem: req.libraryItem, userId: req.user.id })
       if (result.error) return res.status(400).send(result.error)
-      if (result.conflictJobId !== undefined) {
-        return res.status(409).json({ error: 'A reprocess job is already in progress', jobId: result.conflictJobId })
-      }
-      res.json({ job: result.job })
+      // Queued behind any active job — the manager drains one book at a time.
+      // `alreadyQueued` means this book was already waiting/in-flight (dedup).
+      res.json({ job: result.job, queued: result.job?.status === 'queued', alreadyQueued: !!result.alreadyQueued })
     } catch (error) {
       Logger.error(`[ReprocessController] Failed to create reprocess job for "${req.libraryItem?.id}":`, error)
       res.status(500).json({ error: 'Failed to create reprocess job' })

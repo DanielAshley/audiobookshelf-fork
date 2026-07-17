@@ -76,33 +76,53 @@ describe('ReprocessManager.maybeAutoEnqueue (T13.6 auto-fix sweep)', () => {
     expect(await Database.reprocessJobModel.count()).to.equal(0)
   })
 
-  it('never creates a second job while one is active (service conflict path)', async () => {
+  it('queues ALL eligible broken books in one sweep, oldest first', async () => {
+    const brokenA = await makeItem('Broken A', 2)
+    const brokenB = await makeItem('Broken B', 2)
+    await ReprocessManager.maybeAutoEnqueue()
+
+    const jobs = await Database.reprocessJobModel.findAll({ order: [['createdAt', 'ASC']] })
+    expect(jobs).to.have.length(2)
+    expect(jobs[0].oldLibraryItemId).to.equal(brokenA.id)
+    expect(jobs[1].oldLibraryItemId).to.equal(brokenB.id)
+    expect(jobs.every((j) => j.status === 'queued' && j.triggeredBy === 'auto')).to.equal(true)
+  })
+
+  it('a re-sweep does not duplicate already-queued books (dedup)', async () => {
     await makeItem('Broken A', 2)
     await makeItem('Broken B', 2)
     await ReprocessManager.maybeAutoEnqueue()
+    expect(await Database.reprocessJobModel.count()).to.equal(2)
+
     ReprocessManager.nextAutoSweepAt = 0 // bypass throttle for the second sweep
     await ReprocessManager.maybeAutoEnqueue()
-    expect(await Database.reprocessJobModel.count()).to.equal(1)
+    expect(await Database.reprocessJobModel.count()).to.equal(2) // no new rows
   })
 
-  it('proceeds to the next broken book once the first job is terminal', async () => {
-    const brokenA = await makeItem('Broken A', 2)
-    const brokenB = await makeItem('Broken B', 2)
+  it('autoFixMissingCovers: queues cover-less books (no coverPath, no embedded art)', async () => {
+    Database.serverSettings = { autoFixMissingCovers: true }
+    // makeItem sets no coverPath and audioFiles with no embeddedCoverArt → cover-less
+    const coverless = await makeItem('No Cover', 1)
+    // A book WITH an embedded cover must be skipped (a rescan would extract it)
+    const withEmbedded = await Database.bookModel.create({ title: 'Has Embedded', coverPath: null, audioFiles: [{ index: 0, ino: '9', duration: 100, embeddedCoverArt: 'jpeg', metadata: { filename: 'a.mp3' } }], tags: [], narrators: [], genres: [], chapters: [] })
+    await Database.libraryItemModel.create({ mediaId: withEmbedded.id, mediaType: 'book', libraryId: library.id, libraryFolderId: folder.id, path: '/audiobooks/Author/Has Embedded' })
 
     await ReprocessManager.maybeAutoEnqueue()
-    const first = await Database.reprocessJobModel.findOne()
-    expect(first.oldLibraryItemId).to.equal(brokenA.id)
 
-    // first fix "completed" — its item was replaced (delete+recreate), so mark done
-    await first.update({ status: 'complete', finishedAt: new Date() })
-    await Database.libraryItemModel.removeById?.(brokenA.id).catch?.(() => {})
+    const jobs = await Database.reprocessJobModel.findAll()
+    expect(jobs).to.have.length(1)
+    expect(jobs[0].oldLibraryItemId).to.equal(coverless.id)
+    expect(jobs[0].triggeredBy).to.equal('auto')
+  })
 
-    ReprocessManager.nextAutoSweepAt = 0
+  it('a book that is both multi-file and cover-less is queued once (item-id dedup across detectors)', async () => {
+    Database.serverSettings = { autoFixMultiFileBooks: true, autoFixMissingCovers: true }
+    const both = await makeItem('Broken And Coverless', 3) // 3 files, no cover
     await ReprocessManager.maybeAutoEnqueue()
-    const jobs = await Database.reprocessJobModel.findAll({ order: [['createdAt', 'ASC']] })
-    expect(jobs).to.have.length(2)
-    expect(jobs[1].oldLibraryItemId).to.equal(brokenB.id)
-    expect(jobs[1].triggeredBy).to.equal('auto')
+
+    const jobs = await Database.reprocessJobModel.findAll()
+    expect(jobs).to.have.length(1)
+    expect(jobs[0].oldLibraryItemId).to.equal(both.id)
   })
 
   it('respects the idle throttle and the requestAutoSweep bypass', async () => {

@@ -34,24 +34,18 @@ function decideEligibility({ failedAutoCount, createdByCompletedAutoJob }) {
 }
 
 /**
- * Find book items whose directory holds 2+ audio files and that are eligible
- * for an automatic re-process, oldest first. Ineligible broken items are
- * logged (warn) and skipped.
+ * Filter book items to those eligible for an automatic re-process (rules 3+4),
+ * oldest first. Ineligible items are logged (warn) and skipped. Shared by the
+ * multi-file and missing-cover detectors — two grouped history queries, not
+ * per-item.
  *
- * @param {string} [libraryId] - restrict to one library (post-scan sweep); all book items otherwise
+ * @param {import('../models/LibraryItem')[]} items - already-ordered candidates
+ * @param {string} label - detector name for the skip log
  * @returns {Promise<import('../models/LibraryItem')[]>}
  */
-async function findBrokenBookItems(libraryId = null) {
-  const andConditions = [{ mediaType: 'book' }, Sequelize.literal('(SELECT json_array_length(b.audioFiles) FROM books b WHERE b.id = libraryItem.mediaId) > 1')]
-  if (libraryId) andConditions.push({ libraryId })
-
-  const items = await Database.libraryItemModel.findAll({
-    where: { [Sequelize.Op.and]: andConditions },
-    order: [['createdAt', 'ASC']]
-  })
+async function filterEligible(items, label) {
   if (!items.length) return []
 
-  // Job-history lookups for the eligibility rules — two grouped queries, not per-item
   const ids = items.map((li) => li.id)
   const failedAutoJobs = await Database.reprocessJobModel.findAll({
     where: { oldLibraryItemId: ids, triggeredBy: 'auto', status: 'failed' },
@@ -76,10 +70,54 @@ async function findBrokenBookItems(libraryId = null) {
     if (decision.eligible) {
       eligibleItems.push(item)
     } else {
-      Logger.warn(`[brokenBookDetector] Skipping broken item "${item.id}" (${item.path}): ${decision.reason}`)
+      Logger.warn(`[brokenBookDetector] Skipping ${label} item "${item.id}" (${item.path}): ${decision.reason}`)
     }
   }
   return eligibleItems
 }
 
-module.exports = { findBrokenBookItems, decideEligibility, MAX_FAILED_AUTO_ATTEMPTS }
+/**
+ * Find book items whose directory holds 2+ audio files and that are eligible
+ * for an automatic re-process, oldest first (Epic 13, T13.5).
+ *
+ * @param {string} [libraryId] - restrict to one library (post-scan sweep); all book items otherwise
+ * @returns {Promise<import('../models/LibraryItem')[]>}
+ */
+async function findBrokenBookItems(libraryId = null) {
+  const andConditions = [{ mediaType: 'book' }, Sequelize.literal('(SELECT json_array_length(b.audioFiles) FROM books b WHERE b.id = libraryItem.mediaId) > 1')]
+  if (libraryId) andConditions.push({ libraryId })
+
+  const items = await Database.libraryItemModel.findAll({
+    where: { [Sequelize.Op.and]: andConditions },
+    order: [['createdAt', 'ASC']]
+  })
+  return filterEligible(items, 'broken (multi-file)')
+}
+
+/**
+ * Find book items that show a placeholder cover AND have no cover to fall back
+ * on — no cover file/path AND no embedded cover art in any audio file — so a
+ * re-process is the only way to get one (book-processor fetches + embeds a
+ * cover during identification). Books that merely lack a `coverPath` but DO
+ * carry embedded art are excluded: a normal library rescan extracts those, no
+ * pipeline run needed. Eligible items only, oldest first.
+ *
+ * @param {string} [libraryId] - restrict to one library; all book items otherwise
+ * @returns {Promise<import('../models/LibraryItem')[]>}
+ */
+async function findCoverlessBookItems(libraryId = null) {
+  // No book cover row/path, and no audio file carries an embedded cover.
+  const noCover = Sequelize.literal(
+    `(SELECT (b.coverPath IS NULL OR b.coverPath = '') AND NOT EXISTS (SELECT 1 FROM json_each(b.audioFiles) af WHERE json_extract(af.value, '$.embeddedCoverArt') IS NOT NULL) FROM books b WHERE b.id = libraryItem.mediaId)`
+  )
+  const andConditions = [{ mediaType: 'book' }, noCover]
+  if (libraryId) andConditions.push({ libraryId })
+
+  const items = await Database.libraryItemModel.findAll({
+    where: { [Sequelize.Op.and]: andConditions },
+    order: [['createdAt', 'ASC']]
+  })
+  return filterEligible(items, 'missing-cover')
+}
+
+module.exports = { findBrokenBookItems, findCoverlessBookItems, decideEligibility, MAX_FAILED_AUTO_ATTEMPTS }

@@ -283,9 +283,14 @@ describe('reprocessLogic', () => {
       expect(r.reason).to.include('time limit')
     })
 
-    it('queued/staging are also age-bounded', () => {
-      expect(checkJobTimeout({ status: 'queued', startedAtMs: now - 4 * HOUR, nowMs: now }).expired).to.equal(true)
+    it('staging past the age limit → expired', () => {
       expect(checkJobTimeout({ status: 'staging', startedAtMs: now - 4 * HOUR, nowMs: now }).expired).to.equal(true)
+    })
+
+    it('queued jobs are NOT age-bounded (waiting in the queue is not stuck)', () => {
+      // A book can sit in the queue for a long time behind others — the age
+      // clock only starts once it enters the pipeline (staging).
+      expect(checkJobTimeout({ status: 'queued', startedAtMs: now - 24 * HOUR, nowMs: now }).expired).to.equal(false)
     })
 
     it('completing is bounded by apply attempts, not age', () => {

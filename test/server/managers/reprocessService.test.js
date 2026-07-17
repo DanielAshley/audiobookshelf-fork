@@ -42,32 +42,57 @@ describe('reprocessService.enqueueReprocessJob (T13.2 shared enqueue)', () => {
 
   const user = () => ({ id: '00000000-0000-4000-8000-00000000aaaa' })
 
+  // A second, distinct book item (for queue tests)
+  const makeSecondItem = async () => {
+    const book = await Database.bookModel.create({ title: 'B Book', audioFiles: [], tags: [], narrators: [], genres: [], chapters: [] })
+    const li = await Database.libraryItemModel.create({
+      mediaId: book.id,
+      mediaType: 'book',
+      libraryId: libraryItem.libraryId,
+      libraryFolderId: libraryItem.libraryFolderId,
+      path: '/audiobooks/Author/B Book',
+      isFile: false
+    })
+    return Database.libraryItemModel.getExpandedById(li.id)
+  }
+
   it('creates a queued job with the staging plan (no fs work)', async () => {
     const result = await enqueueReprocessJob({ libraryItem, userId: user().id })
     expect(result.job).to.exist
     expect(result.job.status).to.equal('queued')
-    expect(result.job.stage).to.equal('pending staging')
+    expect(result.job.stage).to.equal('queued')
+    expect(result.job.startedAt).to.not.exist // startedAt is stamped at staging, not while queued
     expect(result.job.result.stagedDir).to.equal('/book-processor-handoff/new/A Book')
     expect(result.job.result.sourcePath).to.equal('/audiobooks/Author/A Book')
     expect(result.job.result.title).to.equal('A Book')
   })
 
-  it('refuses a second enqueue while a job is active (sequential)', async () => {
+  it('a second enqueue for the SAME item returns the existing job (dedup, no duplicate row)', async () => {
     const first = await enqueueReprocessJob({ libraryItem, userId: user().id })
     const second = await enqueueReprocessJob({ libraryItem, userId: user().id })
     expect(first.job).to.exist
-    expect(second.job).to.equal(undefined)
-    expect(second.conflictJobId).to.equal(first.job.id)
+    expect(second.job.id).to.equal(first.job.id)
+    expect(second.alreadyQueued).to.equal(true)
     expect(await Database.reprocessJobModel.count()).to.equal(1)
   })
 
-  it('two NEAR-SIMULTANEOUS enqueues yield exactly one job and one conflict (T12.1 done-when)', async () => {
+  it('a second DIFFERENT book queues behind the first (both waiting)', async () => {
+    const secondItem = await makeSecondItem()
+    const first = await enqueueReprocessJob({ libraryItem, userId: user().id })
+    const second = await enqueueReprocessJob({ libraryItem: secondItem, userId: user().id })
+    expect(first.job.status).to.equal('queued')
+    expect(second.job.status).to.equal('queued')
+    expect(second.job.id).to.not.equal(first.job.id)
+    expect(await Database.reprocessJobModel.count()).to.equal(2)
+  })
+
+  it('two NEAR-SIMULTANEOUS enqueues for the same item yield exactly one job row (serializer + dedup)', async () => {
     const [a, b] = await Promise.all([enqueueReprocessJob({ libraryItem, userId: user().id }), enqueueReprocessJob({ libraryItem, userId: user().id })])
-    const jobs = [a, b].filter((r) => r.job)
-    const conflicts = [a, b].filter((r) => r.conflictJobId !== undefined)
-    expect(jobs).to.have.length(1)
-    expect(conflicts).to.have.length(1)
-    expect(conflicts[0].conflictJobId).to.equal(jobs[0].job.id)
+    const created = [a, b].filter((r) => r.job && !r.alreadyQueued)
+    const deduped = [a, b].filter((r) => r.alreadyQueued)
+    expect(created).to.have.length(1)
+    expect(deduped).to.have.length(1)
+    expect(deduped[0].job.id).to.equal(created[0].job.id)
     expect(await Database.reprocessJobModel.count()).to.equal(1)
   })
 
@@ -102,6 +127,25 @@ describe('reprocessService.enqueueReprocessJob (T13.2 shared enqueue)', () => {
     await Database.reprocessJobModel.ensureTriggeredByColumn(Database.sequelize)
     const result = await enqueueReprocessJob({ libraryItem, userId: user().id })
     expect(result.job.triggeredBy).to.equal('manual')
+  })
+
+  it('the queue holds many jobs but only ONE may enter the pipeline (DB index)', async () => {
+    const itemB = await makeSecondItem()
+    // Two queued jobs coexist (the waiting line)
+    const a = await enqueueReprocessJob({ libraryItem, userId: user().id })
+    const b = await enqueueReprocessJob({ libraryItem: itemB, userId: user().id })
+    expect(await Database.reprocessJobModel.count({ where: { status: 'queued' } })).to.equal(2)
+
+    // One may move into the pipeline
+    await a.job.update({ status: 'staging' })
+    // A second in-pipeline transition is rejected by the one-in-pipeline index
+    let rejected = false
+    try {
+      await b.job.update({ status: 'staging' })
+    } catch (err) {
+      rejected = err.name === 'SequelizeUniqueConstraintError'
+    }
+    expect(rejected).to.equal(true)
   })
 
   it('rejects non-book items with an error (no job row)', async () => {

@@ -108,7 +108,7 @@ function checkJobTimeout({ status, startedAtMs, applyAttempts, nowMs, limits = D
     }
     return { expired: false, reason: null }
   }
-  if (['queued', 'staging', 'processing'].includes(status) && startedAtMs && nowMs - startedAtMs > limits.maxPipelineAgeMs) {
+  if (['staging', 'processing'].includes(status) && startedAtMs && nowMs - startedAtMs > limits.maxPipelineAgeMs) {
     return { expired: true, reason: `Job exceeded the ${Math.round(limits.maxPipelineAgeMs / 3600000)}h pipeline time limit` }
   }
   return { expired: false, reason: null }

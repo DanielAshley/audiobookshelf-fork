@@ -73,6 +73,7 @@ class ServerSettings {
     // Auto-fix (Epic 13): automatically re-process book items whose directory
     // holds 2+ audio files through the book-processor pipeline. Opt-in.
     this.autoFixMultiFileBooks = false
+    this.autoFixMissingCovers = false
 
     this.version = packageJson.version
     this.buildNumber = packageJson.buildNumber
@@ -147,6 +148,7 @@ class ServerSettings {
     this.ollamaModel = settings.ollamaModel || ''
     this.suggestionRefreshHours = !isNaN(settings.suggestionRefreshHours) ? Number(settings.suggestionRefreshHours) : 24
     this.autoFixMultiFileBooks = !!settings.autoFixMultiFileBooks
+    this.autoFixMissingCovers = !!settings.autoFixMissingCovers
 
     this.version = settings.version || null
     this.buildNumber = settings.buildNumber || 0 // Added v2.4.5
@@ -266,6 +268,7 @@ class ServerSettings {
       ollamaModel: this.ollamaModel,
       suggestionRefreshHours: this.suggestionRefreshHours,
       autoFixMultiFileBooks: this.autoFixMultiFileBooks,
+      autoFixMissingCovers: this.autoFixMissingCovers,
       version: this.version,
       buildNumber: this.buildNumber,
       authLoginCustomMessage: this.authLoginCustomMessage,

@@ -27,7 +27,12 @@ library, delete the old mislabeled item).
 - **Full metadata overwrite — effectively free.** The new item's metadata comes from ABS
   scanning the pipeline's re-tagged `.m4b` (embedded tags) + cover. No custom field-merge.
   (`DISABLE_BUILTIN_METADATA_UPDATER` does not block reading embedded tags during a scan.)
-- **One job at a time (serialized).** Simplifies correlating pipeline output to a job.
+- **A queue, one book in the pipeline at a time.** Enqueue requests are never
+  rejected — a job is created as `queued` (the waiting line) and the manager
+  stages the oldest queued job whenever the pipeline is idle. Only ONE book is
+  ever *in the pipeline* (staging/processing/completing/review/fix), which is
+  what keeps output correlation unambiguous; any number may wait in `queued`.
+  An item that already has a non-terminal job is not re-queued (dedup).
 - **Safety first: never delete the old item until a confident `/complete` result exists.**
   A `review`/`fix` outcome leaves the original item and files fully intact.
 - **Copy (don't move) into the pipeline.** The original stays in the library until a good
@@ -170,9 +175,9 @@ sequelize form with a `json_array_length` literal on the `books` join.
 A broken item is **eligible** for auto-enqueue only if ALL hold:
 
 1. `autoFixMultiFileBooks` server setting is ON (default OFF — opt-in, T13.4).
-2. No job exists in an active status (`queued/staging/processing/review/fix/completing`)
-   — for ANY item (jobs are serialized) — enforced twice: the sweep checks first, and
-   the one-active-job DB index (T12.1) backstops races.
+2. The item does not already have a non-terminal job (`queued` or in-pipeline) —
+   dedup, so a book is never queued twice. (The sweep fills the queue with every
+   eligible book; they drain one at a time.)
 3. The item has **< 2 prior failed `auto` jobs** (`triggeredBy='auto'`, T13.3). Two
    strikes → permanently skipped (logged at warn); fix it manually via the item action.
 4. The item was **not itself created by a completed `auto` job** (`newLibraryItemId`

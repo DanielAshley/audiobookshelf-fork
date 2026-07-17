@@ -6,9 +6,9 @@ const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 const Watcher = require('../Watcher')
 const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, isPathWithin, validateCorrectedItem } = require('./reprocessLogic')
-const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook, restoreInPlaceBackup, readLastLines, stageBookForPipeline, IN_PLACE_BACKUP_SUFFIX } = require('./reprocessHandoff')
+const { quarantineEntry, quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, restoreInPlaceBackup, readLastLines, stageBookForPipeline, IN_PLACE_BACKUP_SUFFIX } = require('./reprocessHandoff')
 const { enqueueReprocessJob } = require('./reprocessService')
-const { findBrokenBookItems } = require('../utils/brokenBookDetector')
+const { findBrokenBookItems, findCoverlessBookItems } = require('../utils/brokenBookDetector')
 
 /**
  * Epic 11 — autonomous orchestration of reprocess jobs.
@@ -60,37 +60,50 @@ class ReprocessManager {
     if (this.ticking) return
     this.ticking = true
     try {
-      // Only "in-flight" jobs need driving. completing/review/fix/complete/failed are
-      // handed off to T11.7 / manual fallback and are left alone here.
-      const job = await Database.reprocessJobModel.findOne({
-        where: { status: ['queued', 'staging', 'processing', 'completing'] },
+      // Is a book currently occupying the pipeline? staging/processing/completing
+      // are driven here; review/fix are parked for the manual fallback and hold
+      // the slot (nothing new starts until they are resolved/cancelled).
+      const pipelineJob = await Database.reprocessJobModel.findOne({
+        where: { status: ['staging', 'processing', 'completing'] },
         order: [['createdAt', 'ASC']]
       })
-      if (!job) {
-        // Queue is idle — the auto-fix sweep may enqueue the next broken book (T13.6)
-        await this.maybeAutoEnqueue()
+
+      if (pipelineJob) {
+        // Stuck-job recovery (T12.6): a wedged in-pipeline job would otherwise
+        // block the whole queue forever (and re-run the apply every tick).
+        const timeout = checkJobTimeout({
+          status: pipelineJob.status,
+          startedAtMs: pipelineJob.startedAt?.getTime(),
+          applyAttempts: pipelineJob.result?.applyAttempts,
+          nowMs: Date.now()
+        })
+        if (timeout.expired) return await this.failStuckJob(pipelineJob, timeout.reason)
+
+        if (pipelineJob.status === 'completing') {
+          // Count the attempt BEFORE applying so a crash mid-apply is still bounded
+          await pipelineJob.update({ result: { ...(pipelineJob.result || {}), applyAttempts: (pipelineJob.result?.applyAttempts || 0) + 1 } })
+          await this.applyCompleted(pipelineJob)
+        } else await this.advance(pipelineJob)
         return
       }
 
-      // Stuck-job recovery (T12.6): a wedged job would otherwise 409 every
-      // future enqueue forever (and re-run the apply every tick).
-      const timeout = checkJobTimeout({
-        status: job.status,
-        startedAtMs: job.startedAt?.getTime(),
-        applyAttempts: job.result?.applyAttempts,
-        nowMs: Date.now()
-      })
-      if (timeout.expired) return await this.failStuckJob(job, timeout.reason)
+      // Pipeline is not driving a job. If one is parked in review/fix it still
+      // holds the slot — wait for the human (don't start the next queued book).
+      const parked = await Database.reprocessJobModel.findOne({ where: { status: ['review', 'fix'] } })
+      if (parked) return
 
-      if (job.status === 'queued') {
-        // T12.10: the enqueue request only creates the job row — the (possibly
-        // multi-GB) copy into the pipeline input happens here, off the request.
-        await this.stageJob(job)
-      } else if (job.status === 'completing') {
-        // Count the attempt BEFORE applying so a crash mid-apply is still bounded
-        await job.update({ result: { ...(job.result || {}), applyAttempts: (job.result?.applyAttempts || 0) + 1 } })
-        await this.applyCompleted(job)
-      } else await this.advance(job)
+      // Truly idle: stage the oldest queued job (the head of the reprocess
+      // queue), else run the auto-fix sweep which may enqueue more work.
+      const nextQueued = await Database.reprocessJobModel.findOne({
+        where: { status: 'queued' },
+        order: [['createdAt', 'ASC']]
+      })
+      if (nextQueued) {
+        await this.stageJob(nextQueued)
+        return
+      }
+
+      await this.maybeAutoEnqueue()
     } finally {
       this.ticking = false
     }
@@ -315,50 +328,73 @@ class ReprocessManager {
   }
 
   /**
-   * Auto-fix sweep (T13.6): when `autoFixMultiFileBooks` is on and no job is
-   * active, enqueue the oldest eligible broken book (2+ audio files in one
-   * directory) through the shared enqueue service as `triggeredBy='auto'`,
-   * attributed to the root user. One item per sweep — the queue stays
-   * serialized. Setting off → strictly nothing happens.
+   * Auto-fix sweep (T13.6, Epic 13): when enabled and the queue is empty,
+   * enqueue every eligible book onto the reprocess queue as `triggeredBy='auto'`
+   * (root user). Two independent detectors, each behind its own setting:
+   *   - `autoFixMultiFileBooks`: books with 2+ audio files in one directory.
+   *   - `autoFixMissingCovers`:  books with no cover and no embedded art (a
+   *     re-process is the only way to get a cover).
+   * Jobs are QUEUED and drain one at a time; enqueue dedups so a book already
+   * queued/in-flight is never stacked. Runs only when the queue is idle (called
+   * from tick's idle branch), throttled so the detector queries don't run every
+   * tick. Both settings off → strictly nothing happens.
    */
   async maybeAutoEnqueue() {
-    if (!Database.serverSettings?.autoFixMultiFileBooks) return
+    const doMultiFile = !!Database.serverSettings?.autoFixMultiFileBooks
+    const doCovers = !!Database.serverSettings?.autoFixMissingCovers
+    if (!doMultiFile && !doCovers) return
     if (Date.now() < this.nextAutoSweepAt) return
     this.nextAutoSweepAt = Date.now() + AUTO_SWEEP_INTERVAL_MS
 
-    const candidates = await findBrokenBookItems()
+    // Merge both detectors, de-duped by item id, oldest first (createdAt).
+    const byId = new Map()
+    if (doMultiFile) for (const li of await findBrokenBookItems()) byId.set(li.id, { item: li, reason: 'multi-file' })
+    if (doCovers) for (const li of await findCoverlessBookItems()) if (!byId.has(li.id)) byId.set(li.id, { item: li, reason: 'missing-cover' })
+    const candidates = [...byId.values()].sort((a, b) => new Date(a.item.createdAt) - new Date(b.item.createdAt))
     if (!candidates.length) return
 
     const rootUser = await Database.userModel.findOne({ where: { type: 'root' } })
     if (!rootUser) {
-      Logger.error('[ReprocessManager] Auto-fix: no root user found to attribute the job to — skipping')
+      Logger.error('[ReprocessManager] Auto-fix: no root user found to attribute jobs to — skipping')
       return
     }
 
-    const item = await Database.libraryItemModel.getExpandedById(candidates[0].id)
-    if (!item) return
-
-    const numAudioFiles = item.media?.audioFiles?.length
-    Logger.info(`[ReprocessManager] Auto-fix: "${item.media?.title || item.id}" has ${numAudioFiles} audio files in one directory (${candidates.length} broken book(s) total) — enqueueing re-process`)
-    const result = await enqueueReprocessJob({ libraryItem: item, userId: rootUser.id, triggeredBy: 'auto' })
-    if (result.job) {
-      Logger.info(`[ReprocessManager] Auto-fix job ${result.job.id} queued for item ${item.id}`)
-    } else if (result.conflictJobId !== undefined) {
-      Logger.info(`[ReprocessManager] Auto-fix enqueue skipped — job ${result.conflictJobId} became active first`)
-    } else if (result.error) {
-      Logger.error(`[ReprocessManager] Auto-fix enqueue failed: ${result.error}`)
+    Logger.info(`[ReprocessManager] Auto-fix sweep: ${candidates.length} eligible book(s) — filling the reprocess queue`)
+    let queued = 0
+    for (const { item: candidate, reason } of candidates) {
+      const item = await Database.libraryItemModel.getExpandedById(candidate.id)
+      if (!item) continue
+      const result = await enqueueReprocessJob({ libraryItem: item, userId: rootUser.id, triggeredBy: 'auto' })
+      if (result.job && !result.alreadyQueued) {
+        queued++
+        Logger.info(`[ReprocessManager] Auto-fix queued "${item.media?.title || item.id}" (${reason}) — job ${result.job.id}`)
+      } else if (result.error) {
+        Logger.error(`[ReprocessManager] Auto-fix enqueue failed for ${item.id}: ${result.error}`)
+      }
     }
+    if (queued) Logger.info(`[ReprocessManager] Auto-fix sweep queued ${queued} new job(s)`)
   }
 
   /**
-   * Stage a queued job's book into the pipeline input dir (T12.10). `queued`
-   * now strictly means "not yet staged"; success moves the job to `staging`
-   * (from where the pipeline pickup is observed by advance()), failure marks
-   * it failed with the partial copy removed.
+   * Stage the head-of-queue job's book into the pipeline input dir (T12.10),
+   * moving it from `queued` (waiting line) into the pipeline. Called only when
+   * the pipeline is idle, so this is the single point where a book enters the
+   * pipeline: it quarantines any stale output first (T12.2 — nothing else is
+   * in flight, so leftovers in complete/review/fix are stale) and stamps
+   * startedAt (the stuck-job age clock starts now, not while queued). Success
+   * → `staging`; failure marks it failed with the partial copy removed.
    */
   async stageJob(job) {
     const { sourcePath, stagedDir, isFile } = job.result || {}
     if (!sourcePath || !stagedDir) return this.failStuckJob(job, 'Job is missing staging info')
+
+    // Pipeline is idle: anything left in complete/review/fix is stale from an
+    // aborted run — quarantine so it can't be applied as (or block detection
+    // of) this job's output (T12.2).
+    const staleEntries = await quarantineStaleOutputs()
+    if (staleEntries.length) {
+      Logger.warn(`[ReprocessManager] Quarantined ${staleEntries.length} stale pipeline output(s) before staging job ${job.id}`)
+    }
 
     Logger.info(`[ReprocessManager] Job ${job.id}: staging "${sourcePath}" → "${stagedDir}"`)
     const staged = await stageBookForPipeline({ sourcePath, stagedDir, isFile: !!isFile, itemId: job.oldLibraryItemId })
@@ -367,7 +403,7 @@ class ReprocessManager {
       SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
       return
     }
-    await job.update({ status: 'staging', stage: 'staged' })
+    await job.update({ status: 'staging', stage: 'staged', startedAt: new Date() })
     SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'staging', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
     Logger.info(`[ReprocessManager] Job ${job.id}: staged into the pipeline input`)
   }
