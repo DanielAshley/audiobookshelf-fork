@@ -2,7 +2,10 @@ const fs = require('../libs/fsExtra')
 const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
+const Watcher = require('../Watcher')
+const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 const { enqueueReprocessJob } = require('../managers/reprocessService')
+const { restoreInPlaceBackup, IN_PLACE_BACKUP_SUFFIX } = require('../managers/reprocessHandoff')
 
 /**
  * Epic 11 — re-process a book through the book-processor pipeline.
@@ -83,13 +86,45 @@ class ReprocessController {
   }
 
   /**
+   * If a force-stop (e.g. a maintenance-window cancel, or a crash) interrupted
+   * an in-place apply between the set-aside copy and the final validated
+   * commit, the original folder is still parked at `<path>.abs-reprocess-old`
+   * (see reprocessHandoff.placeCorrectedBook). Restore it so cancelling a job
+   * never leaves the library pointing at an unvalidated in-place replace.
+   *
+   * @param {import('../models/ReprocessJob')} job
+   */
+  async restoreInPlaceBackupIfPresent(job) {
+    const oldItem = await Database.libraryItemModel.getExpandedById(job.oldLibraryItemId).catch(() => null)
+    if (!oldItem?.path) return
+    const backupPath = `${oldItem.path}${IN_PLACE_BACKUP_SUFFIX}`
+    if (!(await fs.pathExists(backupPath))) return
+
+    Watcher.addIgnoreDir(oldItem.path)
+    Watcher.addIgnoreDir(backupPath)
+    try {
+      await restoreInPlaceBackup({ newBookPath: oldItem.path, backupPath })
+      await LibraryItemScanner.scanLibraryItem(oldItem.id).catch(() => {})
+      Logger.info(`[ReprocessController] Job ${job.id}: restored original folder from in-place backup during cancel`)
+    } catch (err) {
+      Logger.error(`[ReprocessController] Job ${job.id}: failed to restore in-place backup during cancel: ${err.message}`)
+    } finally {
+      Watcher.removeIgnoreDir(oldItem.path)
+      Watcher.removeIgnoreDir(backupPath)
+    }
+  }
+
+  /**
    * POST /api/reprocess-jobs/:id/cancel
-   * Dismiss/abandon a job (review/fix/failed/stuck), cleaning its handoff. Admin only.
+   * Dismiss/abandon a job (review/fix/failed/stuck/in-flight), cleaning its
+   * handoff and — if a force-stop caught it mid-in-place-apply — restoring the
+   * original folder. Admin only.
    */
   async cancel(req, res) {
     if (!req.user?.isAdminOrUp) return res.sendStatus(403)
     const job = await Database.reprocessJobModel.findByPk(req.params.id)
     if (!job) return res.sendStatus(404)
+    await this.restoreInPlaceBackupIfPresent(job)
     await this.cleanupHandoff(job)
     await job.update({ status: 'failed', stage: 'cancelled', error: 'Cancelled by user', finishedAt: new Date() })
     Logger.info(`[ReprocessController] Job ${job.id} cancelled by "${req.user.username}"`)
