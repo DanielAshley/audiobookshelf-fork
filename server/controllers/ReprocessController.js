@@ -53,11 +53,16 @@ class ReprocessController {
    */
   async list(req, res) {
     if (!req.user?.isAdminOrUp) return res.sendStatus(403)
-    const jobs = await Database.reprocessJobModel.findAll({
-      order: [['createdAt', 'DESC']],
-      limit: 50
-    })
-    res.json({ jobs })
+    try {
+      const jobs = await Database.reprocessJobModel.findAll({
+        order: [['createdAt', 'DESC']],
+        limit: 50
+      })
+      res.json({ jobs })
+    } catch (error) {
+      Logger.error('[ReprocessController] Failed to list reprocess jobs:', error)
+      res.status(500).json({ error: 'Failed to list reprocess jobs' })
+    }
   }
 
   /**
@@ -102,13 +107,18 @@ class ReprocessController {
    */
   async resolve(req, res) {
     if (!req.user?.isAdminOrUp) return res.sendStatus(403)
-    const job = await Database.reprocessJobModel.findByPk(req.params.id)
-    if (!job) return res.sendStatus(404)
-    await this.cleanupHandoff(job)
-    await job.update({ status: 'complete', stage: 'resolved', newLibraryItemId: job.oldLibraryItemId, finishedAt: new Date(), error: null })
-    Logger.info(`[ReprocessController] Job ${job.id} resolved manually by "${req.user.username}"`)
-    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
-    res.json({ job })
+    try {
+      const job = await Database.reprocessJobModel.findByPk(req.params.id)
+      if (!job) return res.sendStatus(404)
+      await this.cleanupHandoff(job)
+      await job.update({ status: 'complete', stage: 'resolved', newLibraryItemId: job.oldLibraryItemId, finishedAt: new Date(), error: null })
+      Logger.info(`[ReprocessController] Job ${job.id} resolved manually by "${req.user.username}"`)
+      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
+      res.json({ job })
+    } catch (error) {
+      Logger.error(`[ReprocessController] Failed to resolve job ${req.params.id}:`, error)
+      res.status(500).json({ error: 'Failed to resolve reprocess job' })
+    }
   }
 
   /**
@@ -148,14 +158,19 @@ class ReprocessController {
    */
   async cancel(req, res) {
     if (!req.user?.isAdminOrUp) return res.sendStatus(403)
-    const job = await Database.reprocessJobModel.findByPk(req.params.id)
-    if (!job) return res.sendStatus(404)
-    await this.restoreInPlaceBackupIfPresent(job)
-    await this.cleanupHandoff(job)
-    await job.update({ status: 'failed', stage: 'cancelled', error: 'Cancelled by user', finishedAt: new Date() })
-    Logger.info(`[ReprocessController] Job ${job.id} cancelled by "${req.user.username}"`)
-    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
-    res.json({ job })
+    try {
+      const job = await Database.reprocessJobModel.findByPk(req.params.id)
+      if (!job) return res.sendStatus(404)
+      await this.restoreInPlaceBackupIfPresent(job)
+      await this.cleanupHandoff(job)
+      await job.update({ status: 'failed', stage: 'cancelled', error: 'Cancelled by user', finishedAt: new Date() })
+      Logger.info(`[ReprocessController] Job ${job.id} cancelled by "${req.user.username}"`)
+      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
+      res.json({ job })
+    } catch (error) {
+      Logger.error(`[ReprocessController] Failed to cancel job ${req.params.id}:`, error)
+      res.status(500).json({ error: 'Failed to cancel reprocess job' })
+    }
   }
 }
 
