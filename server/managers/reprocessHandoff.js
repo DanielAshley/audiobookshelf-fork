@@ -17,6 +17,10 @@ const Logger = require('../Logger')
 const HANDOFF = '/book-processor-handoff'
 const OUTPUT_SUBDIRS = ['complete', 'review', 'fix']
 const STALE_SUBDIR = 'stale'
+// Scratch dir for building a staged copy before it is atomically renamed into
+// new/ (see stageBookForPipeline) — under the SAME top-level handoff mount as
+// new/, so the rename is a same-filesystem move, not a copy.
+const STAGING_SUBDIR = '.staging'
 
 /**
  * Move one handoff entry into the quarantine dir (never deletes). The
@@ -147,28 +151,51 @@ async function pathsPhysicallyEqual(pathA, pathB) {
  * used to run inside the HTTP enqueue request. Copies the source (folder, or
  * single file wrapped in a folder), strips prior book-processor sidecars so
  * the pipeline re-identifies from scratch (T11.12), and stamps the
- * `.abs-item-id` correlation marker (T12.2). On failure the partial copy is
- * removed (it is our own scratch, not user data).
+ * `.abs-item-id` correlation marker (T12.2).
+ *
+ * The whole build happens in a scratch dir OUTSIDE new/ (T-race-01): a
+ * multi-hundred-MB copy takes many seconds, and book-processor's own watcher
+ * declares a folder "ready" once its size stops changing between polls — a
+ * heuristic that can't tell a genuinely-finished folder from one that's merely
+ * paused mid-copy. Building the folder in `.staging/` first and only then
+ * atomically RENAMING it into new/ (both live under the same top-level
+ * handoff mount, so the rename is a single filesystem operation, not a copy)
+ * means book-processor's watcher can never observe a partial state — the
+ * name doesn't exist in new/ until the fully-built, marker-stamped folder
+ * appears there in one step. On failure the scratch copy is removed (it is
+ * our own scratch, not user data).
  *
  * @param {{ sourcePath: string, stagedDir: string, isFile: boolean, itemId: string }} args
  * @returns {Promise<{ ok: boolean, reason: (string|null) }>}
  */
 async function stageBookForPipeline({ sourcePath, stagedDir, isFile, itemId }) {
+  // Sibling of new/'s parent (the handoff root) — same top-level mount as
+  // stagedDir, whatever that root is (production HANDOFF, or a test temp dir).
+  const stagingRoot = Path.join(Path.dirname(Path.dirname(stagedDir)), STAGING_SUBDIR)
+  const buildDir = Path.join(stagingRoot, `${Path.basename(stagedDir)}-${process.pid}-${Date.now()}`)
   try {
+    // Only one staging attempt is ever in flight (called only while the
+    // pipeline is idle), so any pre-existing entry here is disposable scratch
+    // orphaned by a crash mid-build — never applied, safe to wipe outright.
+    await fs.remove(stagingRoot).catch(() => {})
+    await fs.ensureDir(stagingRoot)
+    if (isFile) {
+      await fs.ensureDir(buildDir)
+      await fs.copy(sourcePath, Path.join(buildDir, Path.basename(sourcePath)))
+    } else {
+      await fs.copy(sourcePath, buildDir)
+    }
+    await stripPriorSidecars(buildDir)
+    await fs.writeFile(Path.join(buildDir, '.abs-item-id'), itemId)
+
     await fs.ensureDir(Path.dirname(stagedDir))
     // Don't merge into an unexpected leftover with the same name
     if (await fs.pathExists(stagedDir)) await fs.remove(stagedDir)
-    if (isFile) {
-      await fs.ensureDir(stagedDir)
-      await fs.copy(sourcePath, Path.join(stagedDir, Path.basename(sourcePath)))
-    } else {
-      await fs.copy(sourcePath, stagedDir)
-    }
-    await stripPriorSidecars(stagedDir)
-    await fs.writeFile(Path.join(stagedDir, '.abs-item-id'), itemId)
+    await fs.move(buildDir, stagedDir) // same-filesystem rename — atomic, no partial-state window
     return { ok: true, reason: null }
   } catch (error) {
     Logger.error(`[reprocessHandoff] Failed to stage "${sourcePath}" into "${stagedDir}": ${error.message}`)
+    await fs.remove(buildDir).catch(() => {})
     await fs.remove(stagedDir).catch(() => {})
     return { ok: false, reason: `Failed to stage book into the pipeline: ${error.message}` }
   }

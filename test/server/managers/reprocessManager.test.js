@@ -1,5 +1,6 @@
 const chai = require('chai')
 const expect = chai.expect
+const sinon = require('sinon')
 
 const Path = require('path')
 const Os = require('os')
@@ -228,6 +229,47 @@ describe('reprocessLogic', () => {
       expect(r.ok).to.equal(false)
       expect(r.reason).to.include('Failed to stage')
       expect(await fs.pathExists(stagedDir)).to.equal(false)
+    })
+
+    it('the target name never appears in new/ until fully built (no partial-state window for the watcher)', async () => {
+      // A slow copy (large file) — sample new/ while staging is still running.
+      // Before the atomic-rename fix, fs.copy wrote directly into stagedDir,
+      // so a concurrent watcher could see it mid-copy (missing files/marker).
+      await fs.writeFile(Path.join(source, 'big.bin'), Buffer.alloc(2 * 1024 * 1024, 1))
+      const original = fs.copy.bind(fs)
+      const copyStub = sinon.stub(fs, 'copy').callsFake(async (...args) => {
+        // While the copy is in flight, new/ must not contain this name at all
+        expect(await fs.pathExists(stagedDir)).to.equal(false)
+        return original(...args)
+      })
+      try {
+        const r = await stageBookForPipeline({ sourcePath: source, stagedDir, isFile: false, itemId: 'item-1' })
+        expect(r.ok).to.equal(true)
+        expect(copyStub.called).to.equal(true)
+        // Once staged, it's complete — no half-written state, marker present
+        expect(await fs.pathExists(Path.join(stagedDir, '.abs-item-id'))).to.equal(true)
+        expect(await fs.pathExists(Path.join(stagedDir, 'big.bin'))).to.equal(true)
+      } finally {
+        copyStub.restore()
+      }
+    })
+
+    it('leaves no build-scratch content behind on success (only an empty .staging/ dir, if that)', async () => {
+      await stageBookForPipeline({ sourcePath: source, stagedDir, isFile: false, itemId: 'item-1' })
+      const stagingRoot = Path.join(base, 'handoff', '.staging')
+      const leftover = (await fs.pathExists(stagingRoot)) ? await fs.readdir(stagingRoot) : []
+      expect(leftover).to.deep.equal([])
+    })
+
+    it('a crashed prior attempt leaves scratch that the next staging call wipes', async () => {
+      const stagingRoot = Path.join(base, 'handoff', '.staging')
+      await fs.ensureDir(Path.join(stagingRoot, 'Book-orphan-from-a-crash'))
+      await fs.writeFile(Path.join(stagingRoot, 'Book-orphan-from-a-crash', 'partial.m4b'), 'PARTIAL')
+
+      const r = await stageBookForPipeline({ sourcePath: source, stagedDir, isFile: false, itemId: 'item-1' })
+
+      expect(r.ok).to.equal(true)
+      expect(await fs.pathExists(Path.join(stagingRoot, 'Book-orphan-from-a-crash'))).to.equal(false)
     })
   })
 
