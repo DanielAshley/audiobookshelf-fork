@@ -580,6 +580,7 @@
   "LabelRedo": "Redo",
   "LabelRegion": "Region",
   "LabelReleaseDate": "Release Date",
+  "LabelReprocessing": "Reprocessing through book-processor",
   "LabelReprocessJobsHelp": "Books sent to the book-processor pipeline for metadata re-processing. Click a row to view its captured log.",
   "LabelReprocessNoMatchHelp": "The pipeline couldn't confidently match this book. Search a provider and apply a result to the existing item, or dismiss.",
   "LabelReprocessNoJobs": "No re-process jobs yet.",

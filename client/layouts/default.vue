@@ -118,6 +118,11 @@ export default {
       }
       this.isFirstSocketConnection = false
       this.isSocketConnected = true
+
+      // Seed the live "book is being reprocessed" indicator set (admin only endpoint)
+      if (this.$store.getters['user/getIsAdminOrUp']) {
+        this.$store.dispatch('reprocess/loadActive')
+      }
     },
     connectError() {
       console.error('[SOCKET] connect error')
@@ -477,6 +482,12 @@ export default {
       // Custom metadata provider Listeners
       this.socket.on('custom_metadata_provider_added', this.customMetadataProviderAdded)
       this.socket.on('custom_metadata_provider_removed', this.customMetadataProviderRemoved)
+
+      // Reprocess (book-processor) live indicator
+      this.socket.on('reprocess_jobs_updated', this.reprocessJobsUpdated)
+    },
+    reprocessJobsUpdated(payload) {
+      this.$store.commit('reprocess/applyUpdate', payload)
     },
     showUpdateToast(versionData) {
       var ignoreVersion = localStorage.getItem('ignoreVersion')

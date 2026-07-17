@@ -84,7 +84,7 @@ function enqueueReprocessJob({ libraryItem, userId, triggeredBy = 'manual' }) {
     }
 
     Logger.info(`[reprocessService] Reprocess (${triggeredBy}) queued for "${libraryItem.media?.title || libraryItem.id}" (job ${job.id}) — staging to ${destDir} runs in the background`)
-    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id })
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: job.status, oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
     return { job }
   })
 }

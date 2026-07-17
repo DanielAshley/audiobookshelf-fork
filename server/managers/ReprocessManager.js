@@ -134,7 +134,7 @@ class ReprocessManager {
       const prevStatus = job.status
       await job.update(updates)
       // Live-update the monitor page (T11.8)
-      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status })
+      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status, oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
       if (updates.status) {
         Logger.info(`[ReprocessManager] Job ${job.id} (item ${job.oldLibraryItemId}): ${prevStatus} → ${status}${stage ? ` [${stage}]` : ''}`)
       }
@@ -156,7 +156,7 @@ class ReprocessManager {
         await quarantineEntry(job.result.completePath)
       }
       await job.update({ status: 'failed', error: msg, finishedAt: new Date() })
-      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed' })
+      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
     }
 
     const completePath = job.result?.completePath // HANDOFF/complete/<Author>
@@ -261,7 +261,7 @@ class ReprocessManager {
       await fs.remove(placement.backupPath).catch(() => {})
       await fs.remove(completePath).catch(() => {})
       await job.update({ status: 'complete', stage: 'complete', newLibraryItemId: oldItem.id, finishedAt: new Date(), error: null, result: { ...(job.result || {}), inPlace: true } })
-      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete' })
+      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
       Logger.info(`[ReprocessManager] Job ${job.id}: applied in place (path unchanged) — replaced folder and rescanned item ${oldItem.id} at ${newBookPath}`)
       return
     }
@@ -310,7 +310,7 @@ class ReprocessManager {
 
     await fs.remove(completePath).catch(() => {}) // drain the handoff scratch
     await job.update({ status: 'complete', stage: 'complete', newLibraryItemId: newItem.id, finishedAt: new Date(), error: null })
-    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete' })
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
     Logger.info(`[ReprocessManager] Job ${job.id}: applied — old item ${oldItem.id} replaced by new item ${newItem.id} at ${newBookPath}`)
   }
 
@@ -364,11 +364,11 @@ class ReprocessManager {
     const staged = await stageBookForPipeline({ sourcePath, stagedDir, isFile: !!isFile, itemId: job.oldLibraryItemId })
     if (!staged.ok) {
       await job.update({ status: 'failed', error: staged.reason, finishedAt: new Date() })
-      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed' })
+      SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
       return
     }
     await job.update({ status: 'staging', stage: 'staged' })
-    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'staging' })
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'staging', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
     Logger.info(`[ReprocessManager] Job ${job.id}: staged into the pipeline input`)
   }
 
@@ -383,7 +383,7 @@ class ReprocessManager {
       if (p && (await fs.pathExists(p))) await quarantineEntry(p)
     }
     await job.update({ status: 'failed', error: reason, finishedAt: new Date() })
-    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed' })
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
   }
 
   /** Find the deepest directory under `root` that directly contains an audio file. */

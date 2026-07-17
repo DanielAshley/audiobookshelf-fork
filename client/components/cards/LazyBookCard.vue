@@ -72,6 +72,13 @@
           <widgets-loading-spinner size="la-lg" />
         </div>
 
+        <!-- Reprocess (book-processor) in-progress indicator: pulsing badge, non-intrusive so the cover stays visible -->
+        <ui-tooltip cy-id="reprocessingBadge" v-if="isReprocessing" :text="reprocessingLabel" plaintext class="absolute top-0 right-0 z-10" :style="{ padding: 0.375 + 'em' }">
+          <div class="rounded-full bg-black/70 flex items-center justify-center" :style="{ height: 1.75 + 'em', width: 1.75 + 'em' }">
+            <span class="material-symbols text-warning animate-spin" aria-hidden="true" :style="{ fontSize: 1.25 + 'em' }">autorenew</span>
+          </div>
+        </ui-tooltip>
+
         <!-- Series name overlay -->
         <div cy-id="seriesNameOverlay" v-if="booksInSeries && libraryItem && isHovering" class="w-full h-full absolute top-0 left-0 z-10 bg-black/60 rounded-sm flex items-center justify-center" :style="{ padding: 1 + 'em' }">
           <p v-if="seriesName" class="text-gray-200 text-center" :style="{ fontSize: 1.1 + 'em' }">{{ seriesName }}</p>
@@ -182,6 +189,15 @@ export default {
     }
   },
   computed: {
+    isReprocessing() {
+      if (!this.libraryItemId) return false
+      return this.store.getters['reprocess/isReprocessing'](this.libraryItemId)
+    },
+    reprocessingLabel() {
+      const st = this.store.getters['reprocess/getReprocessState'](this.libraryItemId)
+      const stage = st?.stage ? ` (${st.stage})` : ''
+      return `${this.$strings.LabelReprocessing || 'Reprocessing through book-processor'}${stage}`
+    },
     bookCoverAspectRatio() {
       return this.store.getters['libraries/getBookCoverAspectRatio']
     },

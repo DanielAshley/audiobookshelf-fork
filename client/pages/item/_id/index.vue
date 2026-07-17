@@ -22,6 +22,11 @@
           </div>
         </div>
         <div class="grow px-2 py-6 lg:py-0 md:px-10">
+          <!-- Reprocess (book-processor) in-progress banner -->
+          <div v-if="isReprocessing" class="w-full mb-4 px-4 py-3 rounded-md bg-warning/20 border border-warning/40 flex items-center">
+            <span class="material-symbols text-warning animate-spin mr-3" aria-hidden="true" style="font-size: 1.5rem">autorenew</span>
+            <p class="text-gray-100">{{ reprocessingLabel }}</p>
+          </div>
           <div class="flex justify-center">
             <div class="mb-4">
               <h1 class="text-2xl md:text-3xl font-semibold">
@@ -235,6 +240,14 @@ export default {
     },
     showReadButton() {
       return this.ebookFile
+    },
+    isReprocessing() {
+      return this.$store.getters['reprocess/isReprocessing'](this.libraryItemId)
+    },
+    reprocessingLabel() {
+      const st = this.$store.getters['reprocess/getReprocessState'](this.libraryItemId)
+      const stage = st?.stage ? ` (${st.stage})` : ''
+      return `${this.$strings.LabelReprocessing || 'Reprocessing through book-processor'}${stage}`
     },
     libraryId() {
       return this.libraryItem.libraryId

@@ -365,6 +365,7 @@ class ApiRouter {
 
     // Re-process jobs monitor (Epic 11)
     this.router.get('/reprocess-jobs', ReprocessController.list.bind(ReprocessController))
+    this.router.get('/reprocess-jobs/active', ReprocessController.listActive.bind(ReprocessController))
     this.router.post('/reprocess-jobs/:id/resolve', ReprocessController.resolve.bind(ReprocessController))
     this.router.post('/reprocess-jobs/:id/cancel', ReprocessController.cancel.bind(ReprocessController))
   }

@@ -61,6 +61,23 @@ class ReprocessController {
     res.json({ jobs })
   }
 
+  /**
+   * GET /api/reprocess-jobs/active
+   * Lightweight list of currently-active jobs (item id + status) used to seed
+   * the client's live "this book is being reprocessed" indicator on load. Admin
+   * only. (Live updates thereafter arrive via the `reprocess_jobs_updated`
+   * socket event, which carries the same item ids.)
+   */
+  async listActive(req, res) {
+    if (!req.user?.isAdminOrUp) return res.sendStatus(403)
+    const jobs = await Database.reprocessJobModel.findAll({
+      where: { status: Database.reprocessJobModel.ACTIVE_STATUSES },
+      attributes: ['id', 'oldLibraryItemId', 'status', 'stage', 'triggeredBy'],
+      order: [['createdAt', 'ASC']]
+    })
+    res.json({ jobs })
+  }
+
   /** Remove a job's leftover handoff folders (staged input + review/fix output), if recorded. */
   async cleanupHandoff(job) {
     for (const p of [job.result?.stagedDir, job.result?.reviewPath, job.result?.fixPath, job.result?.completePath]) {
@@ -81,7 +98,7 @@ class ReprocessController {
     await this.cleanupHandoff(job)
     await job.update({ status: 'complete', stage: 'resolved', newLibraryItemId: job.oldLibraryItemId, finishedAt: new Date(), error: null })
     Logger.info(`[ReprocessController] Job ${job.id} resolved manually by "${req.user.username}"`)
-    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete' })
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
     res.json({ job })
   }
 
@@ -128,7 +145,7 @@ class ReprocessController {
     await this.cleanupHandoff(job)
     await job.update({ status: 'failed', stage: 'cancelled', error: 'Cancelled by user', finishedAt: new Date() })
     Logger.info(`[ReprocessController] Job ${job.id} cancelled by "${req.user.username}"`)
-    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed' })
+    SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
     res.json({ job })
   }
 }
