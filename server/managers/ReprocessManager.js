@@ -6,7 +6,7 @@ const SocketAuthority = require('../SocketAuthority')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
 const Watcher = require('../Watcher')
 const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, isPathWithin, validateCorrectedItem } = require('./reprocessLogic')
-const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, stageBookForPipeline } = require('./reprocessHandoff')
+const { quarantineEntry, pathsPhysicallyEqual, placeCorrectedBook, restoreInPlaceBackup, readLastLines, stageBookForPipeline, IN_PLACE_BACKUP_SUFFIX } = require('./reprocessHandoff')
 const { enqueueReprocessJob } = require('./reprocessService')
 const { findBrokenBookItems } = require('../utils/brokenBookDetector')
 
@@ -203,11 +203,13 @@ class ReprocessManager {
     // ignore for a further 5s, absorbing the watcher's delayed events.
     Watcher.addIgnoreDir(newBookPath)
     Watcher.addIgnoreDir(oldPath)
+    Watcher.addIgnoreDir(`${newBookPath}${IN_PLACE_BACKUP_SUFFIX}`) // in-place set-aside lives beside the target
     try {
       await this.applyPlacementAndScan(job, { fail, completePath, bookDir, oldItem, oldPath, library, folder, newBookPath, samePath })
     } finally {
       Watcher.removeIgnoreDir(newBookPath)
       Watcher.removeIgnoreDir(oldPath)
+      Watcher.removeIgnoreDir(`${newBookPath}${IN_PLACE_BACKUP_SUFFIX}`)
     }
   }
 
@@ -219,8 +221,9 @@ class ReprocessManager {
     // Place only the corrected BOOK dir (T12.5) — an existing author folder's
     // sibling books are never merged into/overwritten; a pre-existing
     // destination (different-path apply) is a collision → fail, old item intact.
+    let placement
     try {
-      const placement = await placeCorrectedBook({ bookDir, newBookPath, inPlace: samePath })
+      placement = await placeCorrectedBook({ bookDir, newBookPath, inPlace: samePath })
       if (!placement.ok) return fail(placement.reason)
     } catch (err) {
       return fail('Failed to place corrected files into the library', err)
@@ -228,18 +231,38 @@ class ReprocessManager {
     await fs.remove(Path.join(newBookPath, '.abs-item-id')).catch(() => {}) // drop our internal marker from the live copy
 
     if (samePath) {
-      // Corrected metadata maps to the SAME folder — delete+recreate is impossible
-      // (we'd delete the files we just wrote), so rescan the existing item in place.
-      // This keeps the item id (and its progress) — acceptable for an unchanged path.
+      // Corrected metadata maps to the SAME folder — delete+recreate is
+      // impossible, so the folder was REPLACED (original set aside at
+      // placement.backupPath) and the existing item is rescanned in place,
+      // keeping the item id (and its progress). The original is only
+      // discarded once the corrected item validates (T12.4 for in-place);
+      // any failure restores it.
+      const rollback = async (msg, err) => {
+        await restoreInPlaceBackup({ newBookPath, backupPath: placement.backupPath }).catch((restoreErr) => {
+          Logger.error(`[ReprocessManager] Job ${job.id}: FAILED to restore the original folder from "${placement.backupPath}": ${restoreErr.message}`)
+        })
+        await LibraryItemScanner.scanLibraryItem(oldItem.id).catch(() => {})
+        return fail(msg, err)
+      }
       try {
         await LibraryItemScanner.scanLibraryItem(oldItem.id)
       } catch (err) {
-        return fail('In-place rescan of the corrected item failed', err)
+        return rollback('In-place rescan of the corrected item failed', err)
       }
+      const expanded = await Database.libraryItemModel.getExpandedById(oldItem.id)
+      const correctedAudioFiles = expanded?.media?.audioFiles || []
+      const validation = validateCorrectedItem({
+        audioFileCount: correctedAudioFiles.length,
+        totalDuration: correctedAudioFiles.reduce((total, af) => total + (af.duration || 0), 0)
+      })
+      if (!validation.ok) {
+        return rollback(`${validation.reason} — restored the original files`)
+      }
+      await fs.remove(placement.backupPath).catch(() => {})
       await fs.remove(completePath).catch(() => {})
       await job.update({ status: 'complete', stage: 'complete', newLibraryItemId: oldItem.id, finishedAt: new Date(), error: null, result: { ...(job.result || {}), inPlace: true } })
       SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'complete' })
-      Logger.info(`[ReprocessManager] Job ${job.id}: applied in place (path unchanged) — rescanned item ${oldItem.id} at ${newBookPath}`)
+      Logger.info(`[ReprocessManager] Job ${job.id}: applied in place (path unchanged) — replaced folder and rescanned item ${oldItem.id} at ${newBookPath}`)
       return
     }
 

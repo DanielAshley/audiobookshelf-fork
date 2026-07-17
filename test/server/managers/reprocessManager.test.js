@@ -5,7 +5,7 @@ const Path = require('path')
 const Os = require('os')
 const fs = require('../../../server/libs/fsExtra')
 const { decideStatus, computeApplyPaths, checkOutputMarker, checkJobTimeout, createSerializer, isPathWithin, validateCorrectedItem, DEFAULT_JOB_LIMITS } = require('../../../server/managers/reprocessLogic')
-const { quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, stageBookForPipeline, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
+const { quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, restoreInPlaceBackup, readLastLines, stageBookForPipeline, IN_PLACE_BACKUP_SUFFIX, STALE_SUBDIR } = require('../../../server/managers/reprocessHandoff')
 
 describe('reprocessLogic', () => {
   describe('decideStatus (job state machine)', () => {
@@ -349,15 +349,44 @@ describe('reprocessLogic', () => {
       expect(await fs.pathExists(Path.join(library, 'Author', 'Other Book', 'new.m4b'))).to.equal(false)
     })
 
-    it('in-place mode overwrites the same folder (corrected files replace originals)', async () => {
-      await fs.writeFile(Path.join(library, 'Author', 'Other Book', 'other.m4b'), 'OLD CONTENT')
+    it('in-place mode REPLACES the folder — pre-existing files (e.g. a duplicate copy) do not survive', async () => {
+      const target = Path.join(library, 'Author', 'Other Book')
+      await fs.writeFile(Path.join(target, 'other.m4b'), 'OLD CONTENT')
+      await fs.ensureDir(Path.join(target, 'nested-dup'))
+      await fs.writeFile(Path.join(target, 'nested-dup', 'copy.m4b'), 'DUPLICATE COPY')
+
       const r = await placeCorrectedBook({
         bookDir: Path.join(output, 'New Book'),
-        newBookPath: Path.join(library, 'Author', 'Other Book'),
+        newBookPath: target,
+        inPlace: true
+      })
+
+      expect(r.ok).to.equal(true)
+      expect(await fs.readFile(Path.join(target, 'new.m4b'), 'utf8')).to.equal('CORRECTED')
+      // Replace, not merge: the old audio and the nested duplicate are gone from the live folder…
+      expect(await fs.pathExists(Path.join(target, 'other.m4b'))).to.equal(false)
+      expect(await fs.pathExists(Path.join(target, 'nested-dup'))).to.equal(false)
+      // …but preserved in the set-aside backup for rollback
+      expect(r.backupPath).to.equal(`${target}${IN_PLACE_BACKUP_SUFFIX}`)
+      expect(await fs.readFile(Path.join(r.backupPath, 'other.m4b'), 'utf8')).to.equal('OLD CONTENT')
+      expect(await fs.readFile(Path.join(r.backupPath, 'nested-dup', 'copy.m4b'), 'utf8')).to.equal('DUPLICATE COPY')
+    })
+
+    it('restoreInPlaceBackup undoes an in-place placement (bad corrected output)', async () => {
+      const target = Path.join(library, 'Author', 'Other Book')
+      await fs.writeFile(Path.join(target, 'other.m4b'), 'OLD CONTENT')
+      const r = await placeCorrectedBook({
+        bookDir: Path.join(output, 'New Book'),
+        newBookPath: target,
         inPlace: true
       })
       expect(r.ok).to.equal(true)
-      expect(await fs.readFile(Path.join(library, 'Author', 'Other Book', 'new.m4b'), 'utf8')).to.equal('CORRECTED')
+
+      await restoreInPlaceBackup({ newBookPath: target, backupPath: r.backupPath })
+
+      expect(await fs.readFile(Path.join(target, 'other.m4b'), 'utf8')).to.equal('OLD CONTENT')
+      expect(await fs.pathExists(Path.join(target, 'new.m4b'))).to.equal(false)
+      expect(await fs.pathExists(r.backupPath)).to.equal(false)
     })
 
     it('creates missing intermediate dirs (new author/series)', async () => {

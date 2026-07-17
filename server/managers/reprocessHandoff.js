@@ -68,21 +68,40 @@ async function quarantineStaleOutputs(handoffPath = HANDOFF) {
   return quarantined
 }
 
+/** Suffix of the set-aside original during an in-place apply (rollback-able) */
+const IN_PLACE_BACKUP_SUFFIX = '.abs-reprocess-old'
+
 /**
  * Place the corrected BOOK directory into the library (T12.5). Copies only the
  * book subtree — never the whole author tree — so an existing author folder's
  * sibling books are never merged into or overwritten. For a different-path
  * apply, an already-existing destination is a collision and the placement is
- * refused; only the in-place branch (same folder, corrected metadata) may
- * overwrite.
+ * refused.
+ *
+ * The in-place branch (same folder, corrected metadata) REPLACES the folder
+ * rather than merging into it — a merge leaves pre-existing files (e.g. the
+ * duplicate copy the pipeline just collapsed) inside the corrected folder.
+ * The original folder is set aside at `backupPath`; the caller deletes it only
+ * after the corrected item validates, or restores it via
+ * restoreInPlaceBackup() on failure.
  *
  * @param {{ bookDir: string, newBookPath: string, inPlace: boolean }} args
- * @returns {Promise<{ ok: boolean, reason: (string|null) }>}
+ * @returns {Promise<{ ok: boolean, reason: (string|null), backupPath?: string }>}
  */
 async function placeCorrectedBook({ bookDir, newBookPath, inPlace }) {
   if (inPlace) {
-    await fs.copy(bookDir, newBookPath, { overwrite: true })
-    return { ok: true, reason: null }
+    const backupPath = `${newBookPath}${IN_PLACE_BACKUP_SUFFIX}`
+    await fs.remove(backupPath).catch(() => {}) // stale leftover from a crashed apply
+    await fs.move(newBookPath, backupPath)
+    try {
+      await fs.copy(bookDir, newBookPath)
+    } catch (error) {
+      // Half-written copy — put the original back before failing
+      await fs.remove(newBookPath).catch(() => {})
+      await fs.move(backupPath, newBookPath, { overwrite: true }).catch(() => {})
+      throw error
+    }
+    return { ok: true, reason: null, backupPath }
   }
   if (await fs.pathExists(newBookPath)) {
     return { ok: false, reason: `Destination already exists: ${newBookPath}` }
@@ -90,6 +109,18 @@ async function placeCorrectedBook({ bookDir, newBookPath, inPlace }) {
   await fs.ensureDir(Path.dirname(newBookPath))
   await fs.copy(bookDir, newBookPath, { overwrite: false, errorOnExist: true })
   return { ok: true, reason: null }
+}
+
+/**
+ * Undo an in-place placement: drop the (bad) corrected copy and move the
+ * set-aside original back. Used when the rescanned corrected item fails
+ * validation — the job fails but the library keeps the original files.
+ *
+ * @param {{ newBookPath: string, backupPath: string }} args
+ */
+async function restoreInPlaceBackup({ newBookPath, backupPath }) {
+  await fs.remove(newBookPath)
+  await fs.move(backupPath, newBookPath, { overwrite: true })
 }
 
 /**
@@ -191,4 +222,4 @@ async function readLastLines(filePath, lineCount, maxBytes = 64 * 1024) {
   }
 }
 
-module.exports = { quarantineEntry, quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, readLastLines, stageBookForPipeline, stripPriorSidecars, OUTPUT_SUBDIRS, STALE_SUBDIR }
+module.exports = { quarantineEntry, quarantineStaleOutputs, pathsPhysicallyEqual, placeCorrectedBook, restoreInPlaceBackup, readLastLines, stageBookForPipeline, stripPriorSidecars, IN_PLACE_BACKUP_SUFFIX, OUTPUT_SUBDIRS, STALE_SUBDIR }
