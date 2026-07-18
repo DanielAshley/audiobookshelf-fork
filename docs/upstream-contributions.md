@@ -8,6 +8,35 @@ suggestions, maintenance tooling). Update the Status column as items move.
 
 ---
 
+## Upstream contribution rules (must follow)
+
+Source: `https://audiobookshelf.org/docs/contributing/general/`, the repo
+`.github/pull_request_template.md`, `.prettierrc`, `.editorconfig`, and CI workflows.
+There is **no** `CONTRIBUTING.md` in-tree; the docs site is canonical.
+
+- **Start small.** First-time contributors should make small PRs before bigger changes.
+  (C1–C3 are all small on purpose.)
+- **AI-content policy — important.** Fully AI-generated submissions are **not** accepted;
+  PRs that look entirely AI-generated with minimal human review "may be closed without
+  explanation." AI tools aren't banned, but human judgment/review is required.
+  → **We do NOT put `Co-Authored-By: Claude` / `Claude-Session` trailers on upstream
+  contrib commits** (they'd advertise the PR as machine-generated). Daniel must genuinely
+  review and own each PR before it's opened. This intentionally deviates from our normal
+  in-repo commit-trailer convention, which still applies to fork-private `todo` commits.
+- **PR template is mandatory** ("if you do not follow this template, the PR may be closed
+  without review"): fill Brief summary, *Which issue is fixed* (`Fixes #NNNN`), In-depth
+  description, *How tested*, and **Screenshots** — screenshots/short video are explicitly
+  required for any client/web change (so C1 needs before/after captures).
+- **Formatting** (not CI-gated, but match it): `.prettierrc` → no semicolons, single quotes,
+  `printWidth` 400, no trailing commas; HTML override keeps attributes on one line.
+  `.editorconfig` → 2-space indent, UTF-8, final newline, trim trailing whitespace.
+- **Tests / CI:** server = `npm test` (mocha, runs on PR); client = `cd client && npm test`
+  (Cypress component tests, needs Chrome). New-contributor PRs need a maintainer to approve
+  the workflows before they run. Use draft PRs for WIP.
+- Volunteer maintainers — review can be slow; no timeline promised.
+
+---
+
 ## Workflow (keep contributions clean)
 
 Personal features live on `todo`. Upstream contributions must **not** carry any of that,
@@ -34,7 +63,7 @@ Rules:
 
 | # | Issue | What | Area | Effort | Alignment | Status |
 |---|-------|------|------|--------|-----------|--------|
-| C1 | [#5293](https://github.com/advplyr/audiobookshelf/issues/5293) | Whitespace not trimmed on Match → Update Details | Client (Vue) | XS | trim/dedup work in abmetadata | Not started |
+| C1 | [#5293](https://github.com/advplyr/audiobookshelf/issues/5293) | Whitespace not trimmed on Match → Update Details | Client (Vue) | XS | trim/dedup work in abmetadata | **Implemented** on `contrib/match-trim-whitespace`; needs screenshots + review before PR |
 | C2 | [#5281](https://github.com/advplyr/audiobookshelf/issues/5281) | `/auth/refresh` unrecoverable if response lost after rotation | Server auth | S–M | maps to security audit #4 (token rotation) | Not started |
 | C3 | [#5288](https://github.com/advplyr/audiobookshelf/issues/5288) | SSRF filter rejects synthetic NAT64 IPs | Server net | S | maps to security audit #10/SSRF | Not started |
 | C4 | [#5367](https://github.com/advplyr/audiobookshelf/issues/5367) | Many comma-separated narrators grouped in pairs | Server parse | M | fork's narrator string→array shim (Gap 3b) | Not started |
@@ -52,15 +81,23 @@ Effort: XS<S<M<L. Bug fixes merge far more readily upstream than enhancements, s
 Do these in order — each is a self-contained PR, and they escalate in surface area so we
 learn the upstream review cadence on the safest change first.
 
-### C1 — Trim whitespace on Match → Update Details (#5293)
-- **Why first:** near-zero risk, client-only, obviously correct, reporter gave exact repro.
-- **Root:** the Match "Update Details" submit path doesn't `.trim()` string fields, while the
-  Details tab does. Fix = apply the same trim on submit in the match/quick-match modal.
-- **Find:** client component behind the Match tab's Update Details form (likely
-  `client/components/modals/item/tabs/Match.vue` or its edit form); mirror the trim the
-  Details tab already runs before PATCH.
-- **Test:** manual (client), plus confirm the Details-tab trim helper is reused rather than
-  duplicated.
+### C1 — Trim whitespace on Match → Update Details (#5293) — IMPLEMENTED
+- **Branch:** `contrib/match-trim-whitespace` (off `master`), commit `87e78064`.
+- **Root cause (confirmed):** the Match tab's "Update Details" text inputs in
+  `client/components/modals/item/tabs/Match.vue` omit the `trim-whitespace` prop, so values
+  are saved verbatim. The Details tab (`client/components/widgets/BookDetailsEdit.vue`) puts
+  `trim-whitespace` on exactly title/subtitle/isbn/asin/publisher/language. The shared
+  `ui-text-input` (`components/ui/TextInput.vue`) trims on blur when that prop is set.
+- **Fix:** added `trim-whitespace` to the six matching Match-tab inputs (title, subtitle,
+  publisher, language, ISBN, ASIN). 6-line diff, reuses the existing tested prop — no new
+  logic, exact parity with the Details tab, which is precisely what the issue asks.
+- **Verification so far:** correct-by-construction (identical to shipped `BookDetailsEdit.vue`
+  usage; prop chain `trim-whitespace → TextInputWithLabel → TextInput.trim()` confirmed).
+  Formatting conforms to `.prettierrc`/`.editorconfig`.
+- **Before PR (open):** capture before/after screenshots or a short video (PR template
+  requires it for client changes) by running the client; Daniel to review/own the change.
+  Client deps aren't installed here and there are no Cypress tests for this component, so the
+  behavioral check is the manual UI capture.
 
 ### C2 — Refresh-token rotation grace window (#5281)
 - **Why:** clean, well-specified auth correctness bug; reporter even proposed the fix. Maps
@@ -126,3 +163,4 @@ migration), and missing security headers (HSTS / X-Content-Type-Options) as app-
 | Date | Change |
 |------|--------|
 | 2026-07-18 | Doc created; backlog seeded from security audit + open upstream bugs; C1–C3 picked as first PRs. |
+| 2026-07-18 | Reviewed upstream contribution rules (added section, incl. AI-content policy → no Claude commit trailers on contrib branches). C1 implemented on `contrib/match-trim-whitespace` (commit 87e78064); pending screenshots + human review before PR. |
