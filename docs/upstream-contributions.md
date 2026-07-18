@@ -1,0 +1,128 @@
+# Upstream contribution plan
+
+Living document. Tracks work we intend to contribute **back to `advplyr/audiobookshelf`**,
+kept deliberately separate from the personal feature work on `todo` (reprocess pipeline,
+suggestions, maintenance tooling). Update the Status column as items move.
+
+**Last updated:** 2026-07-18
+
+---
+
+## Workflow (keep contributions clean)
+
+Personal features live on `todo`. Upstream contributions must **not** carry any of that,
+so each fix gets its own branch cut from `master` (which now tracks `upstream/master` at
+v2.35.1 + 6):
+
+```
+git checkout master && git pull            # stay current with upstream
+git checkout -b contrib/<slug> master      # one branch per PR
+# ... implement + test (npm test) ...
+git push github contrib/<slug>             # push to our GitHub fork
+gh pr create -R advplyr/audiobookshelf --base master --head DanielAshley:contrib/<slug>
+```
+
+Rules:
+- One logical fix per branch/PR. No `todo` commits, no fork-only files (this doc included).
+- Match upstream style; add/extend a mocha test under `test/server/` where the area has one.
+- Reference the issue number in the PR body; keep the diff minimal.
+- Don't touch reprocess/suggestions/maintenance code — that's fork-private.
+
+---
+
+## Candidate backlog (ranked: low-hanging first)
+
+| # | Issue | What | Area | Effort | Alignment | Status |
+|---|-------|------|------|--------|-----------|--------|
+| C1 | [#5293](https://github.com/advplyr/audiobookshelf/issues/5293) | Whitespace not trimmed on Match → Update Details | Client (Vue) | XS | trim/dedup work in abmetadata | Not started |
+| C2 | [#5281](https://github.com/advplyr/audiobookshelf/issues/5281) | `/auth/refresh` unrecoverable if response lost after rotation | Server auth | S–M | maps to security audit #4 (token rotation) | Not started |
+| C3 | [#5288](https://github.com/advplyr/audiobookshelf/issues/5288) | SSRF filter rejects synthetic NAT64 IPs | Server net | S | maps to security audit #10/SSRF | Not started |
+| C4 | [#5367](https://github.com/advplyr/audiobookshelf/issues/5367) | Many comma-separated narrators grouped in pairs | Server parse | M | fork's narrator string→array shim (Gap 3b) | Not started |
+| C5 | [#5346](https://github.com/advplyr/audiobookshelf/issues/5346) | Quick Match ranks non-English translations above English | Server match | M | fork wrote `isEnglishEdition` / English scoring | Not started |
+| C6 | [#5372](https://github.com/advplyr/audiobookshelf/issues/5372) | Manually-set cover ignored; embedded cover served | Server cover | M–L (risk) | fork cover-reprocess + `has_embedded_cover` | Not started |
+| C7 | search-audit T7.2 | Add `narrator`/`asin` to library-items `?filter=`/`?q=` | Server query | M | `docs/search-audit.md` | Deferred (enhancement) |
+
+Effort: XS<S<M<L. Bug fixes merge far more readily upstream than enhancements, so C7
+(enhancement) is intentionally last despite being well-scoped.
+
+---
+
+## Recommended first three
+
+Do these in order — each is a self-contained PR, and they escalate in surface area so we
+learn the upstream review cadence on the safest change first.
+
+### C1 — Trim whitespace on Match → Update Details (#5293)
+- **Why first:** near-zero risk, client-only, obviously correct, reporter gave exact repro.
+- **Root:** the Match "Update Details" submit path doesn't `.trim()` string fields, while the
+  Details tab does. Fix = apply the same trim on submit in the match/quick-match modal.
+- **Find:** client component behind the Match tab's Update Details form (likely
+  `client/components/modals/item/tabs/Match.vue` or its edit form); mirror the trim the
+  Details tab already runs before PATCH.
+- **Test:** manual (client), plus confirm the Details-tab trim helper is reused rather than
+  duplicated.
+
+### C2 — Refresh-token rotation grace window (#5281)
+- **Why:** clean, well-specified auth correctness bug; reporter even proposed the fix. Maps
+  to our security audit finding #4 (token lifecycle), so we already understand this code.
+- **Root:** `/auth/refresh` rotates the refresh token and returns the new one; if the client
+  never receives the response, the old token is rejected after the grace period and the
+  session is unrecoverable.
+- **Fix direction:** within a short bounded window after rotation, accept the immediately
+  previous refresh token for that session and return the already-rotated current token
+  (don't rotate again). Reject outside the window. Keep single-use semantics otherwise.
+- **Find:** `server/auth/TokenManager.js` (rotation/refresh) + refresh route in
+  `server/routers/` / `server/Auth.js`; sessions table stores the current refresh token.
+- **Test:** extend `test/server/auth/*` — assert old-token retry inside window returns the
+  current token, outside window returns 401.
+
+### C3 — NAT64 SSRF false-positive (#5288)
+- **Why:** small, self-contained, and maps to the audit's SSRF section; a real correctness
+  bug (legit remote podcast feeds blocked) not just hardening.
+- **Root:** the SSRF guard treats `64:ff9b::/96` NAT64-mapped addresses as blocked; the
+  embedded IPv4 (`64:ff9b::<a.b.c.d>`) is a real public host.
+- **Fix direction:** when an address is in the NAT64 well-known prefix, extract the embedded
+  IPv4 and run the existing private/reserved checks against *that*, instead of rejecting the
+  synthetic v6 outright. Don't broaden the filter otherwise.
+- **Find:** `server/utils/fileUtils.js` (`downloadFile` / ssrf usage) and the podcast feed
+  fetch path (`server/utils/podcastUtils.js`).
+- **Test:** unit-test the address classifier: NAT64-wrapped public IPv4 allowed, NAT64-wrapped
+  private IPv4 (e.g. `64:ff9b::10.0.0.1`) still blocked.
+
+---
+
+## Deeper / later (need discussion before starting)
+
+- **C4 narrators (#5367):** find where a comma-separated narrator/composer tag is split into
+  the array; the "pairs of two, drops the odd one" symptom smells like a chunking/regex bug,
+  possibly interacting with names containing commas. Aligned with the Gap-3b narrator shim we
+  carry, but the upstream fix belongs in the embedded-tag/opf parser, not our metadata.json path.
+- **C5 English match preference (#5346):** upstream Quick Match ranks provider results without
+  weighting server language. We already wrote server-side English-preference scoring for the
+  suggestions feature (`isEnglishEdition`), so we understand the shape — but the upstream fix
+  lives in the match/provider ranking, is somewhat subjective, and needs a careful default so
+  we don't regress non-English libraries. Worth a design note first.
+- **C6 cover precedence (#5372):** "no amount of cache clearing fixes it" suggests the served
+  cover path is resolved from embedded art ahead of the manually-set `coverPath`, not a cache
+  bug. We have cover-detection experience from reprocess + the `has_embedded_cover` note, but
+  this could be a deeper precedence/caching issue — timebox an investigation before committing.
+
+---
+
+## Not contributing (fork-private, keep on `todo`)
+
+Reprocess pipeline, purchase-suggestion feature, maintenance-stop tooling, AGENTS.md, the
+Cloudflare security-audit doc, and the deployment/config items in that audit (Docker bind,
+CF Access, JWT rotation ops) — these are personal/infra, not upstream code changes.
+
+The security audit *does* surface a few genuinely upstream-worthy code items we may add to the
+backlog later after the first PRs land: bcrypt cost factor 8 → 12 (needs a rehash-on-login
+migration), and missing security headers (HSTS / X-Content-Type-Options) as app-level defaults.
+
+---
+
+## Log
+
+| Date | Change |
+|------|--------|
+| 2026-07-18 | Doc created; backlog seeded from security audit + open upstream bugs; C1–C3 picked as first PRs. |
