@@ -163,7 +163,10 @@ class ReprocessController {
       if (!job) return res.sendStatus(404)
       await this.restoreInPlaceBackupIfPresent(job)
       await this.cleanupHandoff(job)
-      await job.update({ status: 'failed', stage: 'cancelled', error: 'Cancelled by user', finishedAt: new Date() })
+      // Optional caller-supplied reason (e.g. the "Delete Book" recovery action
+      // records that the original book was deleted, not a plain user cancel).
+      const reason = typeof req.body?.reason === 'string' && req.body.reason.trim() ? req.body.reason.trim() : 'Cancelled by user'
+      await job.update({ status: 'failed', stage: 'cancelled', error: reason, finishedAt: new Date() })
       Logger.info(`[ReprocessController] Job ${job.id} cancelled by "${req.user.username}"`)
       SocketAuthority.adminEmitter('reprocess_jobs_updated', { jobId: job.id, status: 'failed', oldLibraryItemId: job.oldLibraryItemId, newLibraryItemId: job.newLibraryItemId })
       res.json({ job })

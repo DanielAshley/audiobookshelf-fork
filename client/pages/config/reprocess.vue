@@ -128,6 +128,13 @@
               </div>
             </div>
 
+            <!-- Recovery: the pipeline couldn't resolve this (e.g. the corrected book already exists / duplicate). Let an admin dismiss or hard-delete the original book. -->
+            <div v-if="canDeleteBook(job)" class="flex flex-wrap items-center gap-2 pt-2 border-t border-white/5">
+              <p class="text-xs text-white/40 grow min-w-[12rem]">{{ $strings.LabelReprocessDeleteBookHelp }}</p>
+              <ui-btn v-if="job.status === 'failed'" small @click.stop="cancelJob(job)">{{ $strings.ButtonDismiss }}</ui-btn>
+              <ui-btn small color="bg-error" :loading="deletingJobId === job.id" @click.stop="confirmDeleteBook(job)">{{ $strings.ButtonDeleteBook }}</ui-btn>
+            </div>
+
             <pre class="text-xs text-white/70 bg-black/30 rounded p-2 overflow-x-auto whitespace-pre-wrap max-h-96 overflow-y-auto">{{ jobLog(job) }}</pre>
           </div>
         </div>
@@ -174,6 +181,7 @@ export default {
       searchResults: [],
       searching: false,
       applying: false,
+      deletingJobId: null,
       // Selected match draft form
       editJobId: null,
       editDraft: null
@@ -372,6 +380,47 @@ export default {
         await this.load()
       } catch (error) {
         this.$toast.error(error.response?.data?.error || this.$strings.ToastReprocessFailed)
+      }
+    },
+    // A stalled job's original book may still exist on disk: review/fix leave it
+    // intact by design, and most `failed` jobs failed during apply (original
+    // untouched). Not shown while active/queued (still running) or complete (the
+    // old item was already deleted/replaced on apply).
+    canDeleteBook(job) {
+      return ['failed', 'review', 'fix'].includes(job.status)
+    },
+    confirmDeleteBook(job) {
+      const payload = {
+        message: this.$getString('MessageConfirmDeleteReprocessBook', [this.jobTitle(job)]),
+        callback: (confirmed) => {
+          if (confirmed) this.deleteBook(job)
+        },
+        type: 'yesNo'
+      }
+      this.$store.commit('globals/setConfirmPrompt', payload)
+    },
+    async deleteBook(job) {
+      this.deletingJobId = job.id
+      try {
+        // Hard-delete the original item + its files via ABS's own tested delete
+        // path (handles progress/playlists/authors/series/cover cache), then
+        // dismiss the job. A soft delete would leave the folder to be re-scanned
+        // and re-flagged, looping forever — so ?hard=1 is required.
+        try {
+          await this.$axios.$delete(`/api/items/${job.oldLibraryItemId}?hard=1`)
+        } catch (error) {
+          // 404 = the item is already gone (e.g. its duplicate was deleted
+          // earlier, or removed from the library UI). Still dismiss the job.
+          if (error.response?.status !== 404) throw error
+        }
+        await this.$axios.$post(`/api/reprocess-jobs/${job.id}/cancel`, { reason: 'Original book deleted by user' })
+        this.$toast.success(this.$strings.ToastReprocessBookDeleted)
+        this.clearEditDraft()
+        await this.load()
+      } catch (error) {
+        this.$toast.error(error.response?.data?.error || error.message || this.$strings.ToastReprocessFailed)
+      } finally {
+        this.deletingJobId = null
       }
     },
     jobTitle(job) {
