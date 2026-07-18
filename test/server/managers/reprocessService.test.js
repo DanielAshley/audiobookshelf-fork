@@ -148,6 +148,29 @@ describe('reprocessService.enqueueReprocessJob (T13.2 shared enqueue)', () => {
     expect(rejected).to.equal(true)
   })
 
+  it('a PARKED review/fix job does NOT hold the pipeline slot — the queue continues', async () => {
+    const itemB = await makeSecondItem()
+    const a = await enqueueReprocessJob({ libraryItem, userId: user().id })
+    const b = await enqueueReprocessJob({ libraryItem: itemB, userId: user().id })
+
+    // A lands in review (parked, awaiting a human)
+    await a.job.update({ status: 'review' })
+    // B must still be able to enter the pipeline — review is NOT in the
+    // one-in-pipeline index, so no unique-constraint rejection.
+    let ok = true
+    try {
+      await b.job.update({ status: 'staging' })
+    } catch {
+      ok = false
+    }
+    expect(ok).to.equal(true)
+    // Both non-terminal simultaneously: one parked + one in the pipeline
+    expect(await Database.reprocessJobModel.count({ where: { status: Database.reprocessJobModel.NON_TERMINAL_STATUSES } })).to.equal(2)
+    // A parked review item is still non-terminal, so the sweep won't re-enqueue it
+    const dupe = await enqueueReprocessJob({ libraryItem, userId: user().id })
+    expect(dupe.alreadyQueued).to.equal(true)
+  })
+
   it('rejects non-book items with an error (no job row)', async () => {
     const result = await enqueueReprocessJob({ libraryItem: { id: 'x', mediaType: 'podcast' }, userId: user().id })
     expect(result.error).to.include('Only book items')

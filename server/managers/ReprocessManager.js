@@ -28,6 +28,9 @@ const { findBrokenBookItems, findCoverlessBookItems } = require('../utils/broken
  */
 
 const HANDOFF = '/book-processor-handoff'
+// review/fix outputs are moved here (out of the pipeline dirs) so parked jobs
+// don't hold the single pipeline slot — see parkOutput.
+const PARKED_SUBDIR = 'parked'
 const POLL_INTERVAL_MS = 20000
 const LOG_TAIL_LINES = 60
 // Idle auto-fix sweeps are throttled: the detector query need not run every 20s tick
@@ -87,13 +90,13 @@ class ReprocessManager {
         return
       }
 
-      // Pipeline is not driving a job. If one is parked in review/fix it still
-      // holds the slot — wait for the human (don't start the next queued book).
-      const parked = await Database.reprocessJobModel.findOne({ where: { status: ['review', 'fix'] } })
-      if (parked) return
+      // No book is IN the pipeline. review/fix jobs are PARKED (their output was
+      // moved out of the pipeline dirs into parked/ — see parkOutput), so they
+      // no longer hold the slot and the queue keeps draining past them. A human
+      // resolves them whenever; they never block new work.
 
-      // Truly idle: stage the oldest queued job (the head of the reprocess
-      // queue), else run the auto-fix sweep which may enqueue more work.
+      // Stage the oldest queued job (the head of the reprocess queue), else run
+      // the auto-fix sweep which may enqueue more work.
       const nextQueued = await Database.reprocessJobModel.findOne({
         where: { status: 'queued' },
         order: [['createdAt', 'ASC']]
@@ -127,9 +130,22 @@ class ReprocessManager {
     const stage = decision.stage
     const reachedTerminal = decision.terminal
     const result = { ...(job.result || {}) }
-    if (decision.kind === 'complete') result.completePath = Path.join(HANDOFF, 'complete', completeEntries[0])
-    else if (decision.kind === 'review') result.reviewPath = Path.join(HANDOFF, 'review', reviewEntries[0])
-    else if (decision.kind === 'fix') result.fixPath = Path.join(HANDOFF, 'fix', fixEntries[0])
+    if (decision.kind === 'complete') {
+      result.completePath = Path.join(HANDOFF, 'complete', completeEntries[0])
+    } else if (decision.kind === 'review' || decision.kind === 'fix') {
+      // Book landed in review/fix — its pipeline work is done, it just needs a
+      // human. Move the output OUT of the pipeline dir into parked/<jobId> so it
+      // stops occupying the slot (queue keeps draining) and review/fix is left
+      // clear for the next book. Only one book is ever in the pipeline, so this
+      // entry is unambiguously this job's.
+      const srcName = decision.kind === 'review' ? reviewEntries[0] : fixEntries[0]
+      const parkedPath = await this.parkOutput(job.id, Path.join(HANDOFF, decision.kind, srcName))
+      result.parkedPath = parkedPath
+      result.parkedKind = decision.kind
+      // Back-compat fields the monitor reads:
+      if (decision.kind === 'review') result.reviewPath = parkedPath || Path.join(HANDOFF, 'review', srcName)
+      else result.fixPath = parkedPath || Path.join(HANDOFF, 'fix', srcName)
+    }
 
     const updates = {}
     if (status !== job.status) updates.status = status
@@ -415,7 +431,7 @@ class ReprocessManager {
    */
   async failStuckJob(job, reason) {
     Logger.error(`[ReprocessManager] Job ${job.id} auto-failed as stuck: ${reason}`)
-    for (const p of [job.result?.stagedDir, job.result?.completePath, job.result?.reviewPath, job.result?.fixPath]) {
+    for (const p of [job.result?.stagedDir, job.result?.completePath, job.result?.parkedPath, job.result?.reviewPath, job.result?.fixPath]) {
       if (p && (await fs.pathExists(p))) await quarantineEntry(p)
     }
     await job.update({ status: 'failed', error: reason, finishedAt: new Date() })
@@ -447,6 +463,32 @@ class ReprocessManager {
       return entries.filter((e) => !e.startsWith('.'))
     } catch {
       return []
+    }
+  }
+
+  /**
+   * Move a review/fix output OUT of the pipeline dir into parked/<jobId> so the
+   * job stops occupying the single pipeline slot (the queue keeps draining) and
+   * its output can't be mistaken for — or quarantined with — the next book's.
+   * Same top-level handoff mount, so this is an atomic rename. Returns the new
+   * path, or null on failure (caller leaves the legacy in-dir path recorded).
+   *
+   * @param {string} jobId
+   * @param {string} srcPath - absolute path of the review/fix output
+   * @returns {Promise<string|null>}
+   */
+  async parkOutput(jobId, srcPath) {
+    try {
+      const parkedDir = Path.join(HANDOFF, PARKED_SUBDIR, String(jobId))
+      await fs.remove(parkedDir).catch(() => {}) // clear any leftover from a retry
+      await fs.ensureDir(parkedDir)
+      const dest = Path.join(parkedDir, Path.basename(srcPath))
+      await fs.move(srcPath, dest)
+      Logger.info(`[ReprocessManager] Parked ${Path.basename(srcPath)} for job ${jobId} → ${dest} (queue continues)`)
+      return dest
+    } catch (error) {
+      Logger.error(`[ReprocessManager] Failed to park output for job ${jobId} ("${srcPath}"): ${error.message}`)
+      return null
     }
   }
 

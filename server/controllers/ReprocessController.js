@@ -92,9 +92,9 @@ class ReprocessController {
     }
   }
 
-  /** Remove a job's leftover handoff folders (staged input + review/fix output), if recorded. */
+  /** Remove a job's leftover handoff folders (staged input + parked review/fix output), if recorded. */
   async cleanupHandoff(job) {
-    for (const p of [job.result?.stagedDir, job.result?.reviewPath, job.result?.fixPath, job.result?.completePath]) {
+    for (const p of [job.result?.stagedDir, job.result?.parkedPath, job.result?.reviewPath, job.result?.fixPath, job.result?.completePath]) {
       if (p) await fs.remove(p).catch(() => {})
     }
   }

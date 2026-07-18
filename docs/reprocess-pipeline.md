@@ -183,8 +183,12 @@ A broken item is **eligible** for auto-enqueue only if ALL hold:
 4. The item was **not itself created by a completed `auto` job** (`newLibraryItemId`
    = item id). If an auto-fix "completed" but the result is still broken, re-enqueuing
    would loop forever — skip + warn, needs a human.
-5. A `review`/`fix` outcome (active status) parks the queue for the human fallback —
-   rule 2 covers it; auto never retries or bypasses a parked job.
+5. A `review`/`fix` outcome does NOT park the queue. When a book lands in
+   review/fix its output is moved out of the pipeline dirs into `parked/<jobId>`
+   (ReprocessManager.parkOutput) and the job is left PARKED awaiting a human —
+   it no longer occupies the single pipeline slot, so the queue keeps draining
+   past it. Any number of jobs may be parked at once; the sweep still won't
+   re-enqueue a parked book (it is non-terminal, so dedup covers it).
 
 Candidates are processed **oldest first (createdAt)**, one at a time (the queue stays
 serialized; the sweep enqueues at most one job per invocation).

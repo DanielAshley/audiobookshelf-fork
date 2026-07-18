@@ -48,17 +48,23 @@ class ReprocessJob extends Model {
   /**
    * A job actually occupying the book-processor pipeline. AT MOST ONE may exist
    * at a time (enforced by the one-in-pipeline DB index) because output
-   * correlation relies on a single book being in flight. `queued` is NOT here:
-   * it is the waiting line and many may exist (the reprocess queue).
+   * correlation relies on a single book being in flight. `queued` is NOT here
+   * (it is the waiting line — many may exist). `review`/`fix` are NOT here
+   * either: when a book lands in review/fix its output is moved OUT of the
+   * pipeline dirs into parked/ (see ReprocessManager.parkOutput), so those jobs
+   * are PARKED awaiting a human and no longer occupy the slot — the queue keeps
+   * draining past them, and any number may be parked at once.
    */
-  static IN_PIPELINE_STATUSES = ['staging', 'processing', 'review', 'fix', 'completing']
+  static IN_PIPELINE_STATUSES = ['staging', 'processing', 'completing']
 
   /**
-   * Every non-terminal status: waiting in line (`queued`) or in the pipeline.
-   * Used to dedup (an item already queued/in-flight is not re-enqueued) and to
-   * drive the live "being reprocessed" indicator.
+   * Every non-terminal status: waiting in line (`queued`), in the pipeline, or
+   * PARKED awaiting a human (`review`/`fix`). Listed explicitly — it must keep
+   * review/fix even though they were removed from IN_PIPELINE_STATUSES, so a
+   * parked book is still deduped (not re-enqueued by the sweep) and still shows
+   * the "being reprocessed" indicator. Only complete/failed are terminal.
    */
-  static NON_TERMINAL_STATUSES = ['queued', ...ReprocessJob.IN_PIPELINE_STATUSES]
+  static NON_TERMINAL_STATUSES = ['queued', 'staging', 'processing', 'review', 'fix', 'completing']
 
   static TRIGGERED_BY = ['manual', 'auto']
 
