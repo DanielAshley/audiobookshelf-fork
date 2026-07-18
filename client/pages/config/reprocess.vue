@@ -15,15 +15,12 @@
               <p class="text-xs text-white/50 mt-0.5">{{ jobSubtitle(job) }}</p>
             </div>
 
-            <!-- Trigger badge (T13.8): auto-fix sweep vs user-clicked -->
             <div v-if="job.triggeredBy === 'auto'" class="shrink-0 px-2 py-0.5 rounded text-xs font-mono bg-blue-500/30 text-blue-300" :title="$strings.LabelReprocessTriggeredAutoHelp">auto</div>
 
-            <!-- Stage lenses -->
             <div class="flex items-center gap-1.5 shrink-0">
               <span v-for="(stage, i) in stages" :key="stage" class="w-3 h-3 rounded-full" :class="lensClass(job, i)" :title="stage"></span>
             </div>
 
-            <!-- Status badge -->
             <div class="shrink-0 px-2 py-0.5 rounded text-xs font-mono w-24 text-center" :class="statusClass(job.status)">{{ job.status }}</div>
 
             <span class="material-symbols text-white/40 shrink-0">{{ expandedId === job.id ? 'expand_less' : 'expand_more' }}</span>
@@ -35,45 +32,98 @@
 
             <!-- Manual fallback for no-confident-match (review/fix) -->
             <div v-if="['review', 'fix'].includes(job.status)" class="bg-black/20 rounded p-3">
-              <p class="text-sm text-white/70 mb-2">{{ $strings.LabelReprocessNoMatchHelp }}</p>
-
-              <div class="flex flex-wrap items-end gap-2 mb-2">
-                <div class="w-44">
-                  <ui-dropdown v-model="manualProvider" :items="providerItems" :label="$strings.LabelProvider" small />
+              <!-- Edit form after selecting a search result -->
+              <div v-if="editDraft && editJobId === job.id">
+                <div class="flex items-center gap-2 mb-3">
+                  <button type="button" class="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center" :title="$strings.ButtonBack" @click="clearEditDraft">
+                    <span class="material-symbols text-2xl">arrow_back</span>
+                  </button>
+                  <p class="text-lg font-semibold">{{ $strings.HeaderUpdateDetails }}</p>
                 </div>
+                <p class="text-xs text-white/50 mb-3">{{ $strings.LabelReprocessReviewEditHelp }}</p>
 
-                <!-- Standard provider search -->
-                <template v-if="!isUrlProvider">
-                  <ui-text-input-with-label v-model="manualTitle" :label="searchTitleLabel" class="w-48" />
-                  <ui-text-input-with-label v-model="manualAuthor" :label="$strings.LabelAuthor" class="w-48" />
-                  <ui-btn small :loading="searching" @click="runSearch(job)">{{ $strings.ButtonSearch }}</ui-btn>
-                </template>
+                <form class="space-y-3" @submit.prevent="submitEditDraft(job)">
+                  <!-- Cover -->
+                  <div class="flex flex-wrap md:flex-nowrap gap-4 items-start">
+                    <div class="grow min-w-[12rem]">
+                      <ui-text-input-with-label v-model="editDraft.cover" :label="$strings.LabelCoverImageURL" />
+                      <p class="text-xs text-white/40 mt-1">{{ $strings.LabelReprocessCoverUrlHelp }}</p>
+                    </div>
+                    <div v-if="editDraft.cover" class="shrink-0">
+                      <p class="text-center text-xs text-white/50 mb-1">{{ $strings.LabelCover }}</p>
+                      <a :href="editDraft.cover" target="_blank" rel="noopener noreferrer">
+                        <img :src="editDraft.cover" alt="Cover preview" class="w-24 h-36 object-cover rounded shadow bg-primary" @error="onCoverPreviewError" />
+                      </a>
+                    </div>
+                  </div>
 
-                <!-- From URL: paste a product/store page and extract metadata -->
-                <template v-else>
-                  <ui-text-input-with-label v-model="manualUrl" :label="$strings.LabelMetadataUrl" :placeholder="$strings.PlaceholderMetadataUrl" class="grow min-w-[16rem]" />
-                  <ui-btn small :loading="searching" @click="runUrlFetch(job)">{{ $strings.ButtonFetchFromUrl }}</ui-btn>
-                </template>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <ui-text-input-with-label v-model="editDraft.title" :label="$strings.LabelTitle" />
+                    <ui-text-input-with-label v-model="editDraft.subtitle" :label="$strings.LabelSubtitle" />
+                    <ui-text-input-with-label v-model="editDraft.author" :label="$strings.LabelAuthor" />
+                    <ui-text-input-with-label v-model="editDraft.narrator" :label="$strings.LabelNarrators" />
+                    <ui-text-input-with-label v-model="editDraft.publisher" :label="$strings.LabelPublisher" />
+                    <ui-text-input-with-label v-model="editDraft.publishedYear" :label="$strings.LabelPublishYear" />
+                    <ui-text-input-with-label v-model="editDraft.series" :label="$strings.LabelSeriesName" />
+                    <ui-text-input-with-label v-model="editDraft.sequence" :label="$strings.LabelSequence" />
+                    <ui-text-input-with-label v-model="editDraft.asin" label="ASIN" />
+                    <ui-text-input-with-label v-model="editDraft.isbn" label="ISBN" />
+                  </div>
 
-                <div class="grow" />
-                <ui-btn small color="bg-error" @click="cancelJob(job)">{{ $strings.ButtonDismiss }}</ui-btn>
+                  <div>
+                    <label class="px-1 text-sm font-semibold">{{ $strings.LabelDescription }}</label>
+                    <textarea v-model="editDraft.description" rows="5" class="w-full mt-1 bg-primary border border-black-200 rounded-sm px-3 py-2 text-sm text-white focus:outline-none focus:ring-1 focus:ring-yellow-400" />
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2 pt-2">
+                    <ui-btn type="submit" small color="bg-success" :loading="applying">{{ $strings.ButtonApply }}</ui-btn>
+                    <ui-btn small @click.prevent="clearEditDraft">{{ $strings.ButtonBack }}</ui-btn>
+                    <div class="grow" />
+                    <ui-btn small color="bg-error" @click.prevent="cancelJob(job)">{{ $strings.ButtonDismiss }}</ui-btn>
+                  </div>
+                </form>
               </div>
 
-              <p v-if="isUrlProvider" class="text-xs text-white/50 mb-2">{{ $strings.LabelReprocessUrlHelp }}</p>
+              <!-- Search / select results -->
+              <div v-else>
+                <p class="text-sm text-white/70 mb-2">{{ $strings.LabelReprocessNoMatchHelp }}</p>
 
-              <div v-if="searchResults.length" class="space-y-2 max-h-80 overflow-y-auto">
-                <div v-for="(r, ri) in searchResults" :key="ri" class="flex items-center gap-3 p-2 rounded bg-primary/20">
-                  <img v-if="r.cover" :src="r.cover" class="w-8 h-12 object-cover rounded shrink-0" />
-                  <div class="grow min-w-0">
-                    <p class="text-sm text-white truncate">{{ r.title }}</p>
-                    <p class="text-xs text-white/60 truncate">
-                      {{ r.author }}
-                      <span v-if="r.asin"> · {{ r.asin }}</span>
-                      <span v-if="r.publishedYear"> · {{ r.publishedYear }}</span>
-                      <span v-if="r.sources?.length"> · {{ r.sources.join('+') }}</span>
-                    </p>
+                <div class="flex flex-wrap items-end gap-2 mb-2">
+                  <div class="w-44">
+                    <ui-dropdown v-model="manualProvider" :items="providerItems" :label="$strings.LabelProvider" small />
                   </div>
-                  <ui-btn small :loading="applyingKey === resultKey(r, ri)" @click="applyMatch(job, r, ri)">{{ $strings.ButtonApply }}</ui-btn>
+
+                  <template v-if="!isUrlProvider">
+                    <ui-text-input-with-label v-model="manualTitle" :label="searchTitleLabel" class="w-48" />
+                    <ui-text-input-with-label v-model="manualAuthor" :label="$strings.LabelAuthor" class="w-48" />
+                    <ui-btn small :loading="searching" @click="runSearch(job)">{{ $strings.ButtonSearch }}</ui-btn>
+                  </template>
+
+                  <template v-else>
+                    <ui-text-input-with-label v-model="manualUrl" :label="$strings.LabelMetadataUrl" :placeholder="$strings.PlaceholderMetadataUrl" class="grow min-w-[16rem]" />
+                    <ui-btn small :loading="searching" @click="runUrlFetch(job)">{{ $strings.ButtonFetchFromUrl }}</ui-btn>
+                  </template>
+
+                  <div class="grow" />
+                  <ui-btn small color="bg-error" @click="cancelJob(job)">{{ $strings.ButtonDismiss }}</ui-btn>
+                </div>
+
+                <p v-if="isUrlProvider" class="text-xs text-white/50 mb-2">{{ $strings.LabelReprocessUrlHelp }}</p>
+
+                <div v-if="searchResults.length" class="space-y-2 max-h-80 overflow-y-auto">
+                  <div v-for="(r, ri) in searchResults" :key="ri" class="flex items-center gap-3 p-2 rounded bg-primary/20 hover:bg-primary/30 cursor-pointer" @click="selectResult(job, r)">
+                    <img v-if="r.cover" :src="r.cover" class="w-8 h-12 object-cover rounded shrink-0" />
+                    <div class="grow min-w-0">
+                      <p class="text-sm text-white truncate">{{ r.title }}</p>
+                      <p class="text-xs text-white/60 truncate">
+                        {{ r.author }}
+                        <span v-if="r.asin"> · {{ r.asin }}</span>
+                        <span v-if="r.publishedYear"> · {{ r.publishedYear }}</span>
+                        <span v-if="r.sources?.length"> · {{ r.sources.join('+') }}</span>
+                      </p>
+                    </div>
+                    <ui-btn small @click.stop="selectResult(job, r)">{{ $strings.ButtonSelect }}</ui-btn>
+                  </div>
                 </div>
               </div>
             </div>
@@ -92,6 +142,23 @@
 <script>
 const URL_PROVIDER = 'url'
 
+function emptyDraft() {
+  return {
+    title: '',
+    subtitle: '',
+    author: '',
+    narrator: '',
+    description: '',
+    cover: '',
+    publisher: '',
+    publishedYear: '',
+    series: '',
+    sequence: '',
+    asin: '',
+    isbn: ''
+  }
+}
+
 export default {
   data() {
     return {
@@ -99,22 +166,22 @@ export default {
       loaded: false,
       loading: false,
       expandedId: null,
-      // Ordered stages shown as lenses (review/fix/failed handled via the status badge)
       stages: ['queued', 'staging', 'processing', 'complete'],
-      // Manual fallback (review/fix) state
       manualTitle: '',
       manualAuthor: '',
       manualProvider: 'google',
       manualUrl: '',
       searchResults: [],
       searching: false,
-      applyingKey: null
+      applying: false,
+      // Selected match draft form
+      editJobId: null,
+      editDraft: null
     }
   },
   computed: {
     providerItems() {
       const books = this.$store.state.scanners.bookProviders || []
-      // "From URL" is a fork-only option for books that aren't in the catalog providers
       return [...books, { value: URL_PROVIDER, text: this.$strings.LabelProviderFromUrl || 'From URL…' }]
     },
     isUrlProvider() {
@@ -146,20 +213,51 @@ export default {
       this.expandedId = this.expandedId === id ? null : id
       this.searchResults = []
       this.manualUrl = ''
+      this.clearEditDraft()
       const job = this.jobs.find((j) => j.id === id)
       if (job && ['review', 'fix'].includes(job.status)) {
         this.manualTitle = job.result?.title || ''
         this.manualAuthor = job.result?.author || ''
       }
     },
-    resultKey(result, index) {
-      return result.asin || result.sourceUrl || result.cover || `idx-${index}`
+    clearEditDraft() {
+      this.editJobId = null
+      this.editDraft = null
+    },
+    /**
+     * Normalize a provider/URL search hit into an editable draft.
+     * Always shows main fields (even empty) so the user can fill blanks.
+     */
+    selectResult(job, result) {
+      const series0 = Array.isArray(result.series) && result.series.length ? result.series[0] : null
+      const narrator = Array.isArray(result.narrator) ? result.narrator.join(', ') : result.narrator || ''
+      this.editJobId = job.id
+      this.editDraft = {
+        ...emptyDraft(),
+        title: result.title || '',
+        subtitle: result.subtitle || '',
+        author: result.author || '',
+        narrator: narrator || '',
+        description: result.description || result.descriptionPlain || '',
+        cover: result.cover || '',
+        publisher: result.publisher || '',
+        publishedYear: result.publishedYear != null ? String(result.publishedYear) : '',
+        series: series0?.series || series0?.name || result.seriesName || '',
+        sequence: series0?.sequence != null ? String(series0.sequence) : '',
+        asin: result.asin || '',
+        isbn: result.isbn || ''
+      }
+    },
+    onCoverPreviewError(e) {
+      // Hide broken preview image quietly
+      if (e?.target) e.target.style.display = 'none'
     },
     async runSearch(job) {
       if (!this.manualTitle) {
         this.$toast.warning(this.$strings.ToastTitleRequired)
         return
       }
+      this.clearEditDraft()
       this.searching = true
       try {
         const params = new URLSearchParams({
@@ -170,7 +268,6 @@ export default {
         })
         if (job.oldLibraryItemId) params.set('id', job.oldLibraryItemId)
         const data = await this.$axios.$get(`/api/search/books?${params.toString()}`)
-        // Endpoint returns a bare array
         this.searchResults = Array.isArray(data) ? data : data?.results || []
         if (!this.searchResults.length) this.$toast.info(this.$strings.MessageNoResults)
       } catch (error) {
@@ -186,12 +283,20 @@ export default {
         this.$toast.warning(this.$strings.ToastMetadataUrlRequired)
         return
       }
+      this.clearEditDraft()
       this.searching = true
       try {
         const data = await this.$axios.$post('/api/search/books/from-url', { url, useAi: true })
         this.searchResults = Array.isArray(data?.results) ? data.results : []
         if (!this.searchResults.length) this.$toast.info(this.$strings.MessageNoResults)
-        else this.$toast.success(this.$strings.ToastMetadataFromUrlSuccess)
+        else {
+          this.$toast.success(this.$strings.ToastMetadataFromUrlSuccess)
+          // Single URL result → open the edit form immediately
+          if (this.searchResults.length === 1) {
+            const job = this.jobs.find((j) => j.id === this.expandedId)
+            if (job) this.selectResult(job, this.searchResults[0])
+          }
+        }
       } catch (error) {
         this.$toast.error(error.response?.data?.error || this.$strings.ToastMetadataFromUrlFailed)
         this.searchResults = []
@@ -200,63 +305,70 @@ export default {
       }
     },
     /**
-     * Apply the *selected* search result to the old library item (not a re-search),
-     * then resolve the reprocess job. Mirrors Match.vue's PATCH /media path so
-     * the chosen cover/title/author are the ones that stick.
+     * Apply the user-edited draft to the library item, then resolve the job.
      */
-    async applyMatch(job, result, index) {
-      this.applyingKey = this.resultKey(result, index)
+    async submitEditDraft(job) {
+      const draft = this.editDraft
+      if (!draft) return
+      if (!String(draft.title || '').trim()) {
+        this.$toast.warning(this.$strings.ToastTitleRequired)
+        return
+      }
+
+      this.applying = true
       try {
         const metadata = {}
-        if (result.title) metadata.title = result.title
-        if (result.subtitle) metadata.subtitle = result.subtitle
-        if (result.author) {
-          const authors = String(result.author)
+        if (draft.title) metadata.title = String(draft.title).trim()
+        if (draft.subtitle) metadata.subtitle = String(draft.subtitle).trim()
+        if (draft.author) {
+          const authors = String(draft.author)
             .split(',')
             .map((a) => a.trim())
             .filter(Boolean)
             .map((name) => ({ id: `new-${Math.floor(Math.random() * 10000)}`, name }))
           if (authors.length) metadata.authors = authors
         }
-        if (result.narrator) {
-          metadata.narrators = Array.isArray(result.narrator)
-            ? result.narrator
-            : String(result.narrator)
-                .split(',')
-                .map((n) => n.trim())
-                .filter(Boolean)
+        if (draft.narrator) {
+          metadata.narrators = String(draft.narrator)
+            .split(',')
+            .map((n) => n.trim())
+            .filter(Boolean)
         }
-        if (result.description) metadata.description = result.description
-        if (result.publisher) metadata.publisher = result.publisher
-        if (result.publishedYear) metadata.publishedYear = String(result.publishedYear)
-        if (result.asin) metadata.asin = result.asin
-        if (result.isbn) metadata.isbn = result.isbn
-        if (Array.isArray(result.series) && result.series.length) {
-          metadata.series = result.series.map((se) => ({
-            id: `new-${Math.floor(Math.random() * 10000)}`,
-            name: se.series || se.name,
-            sequence: se.sequence || ''
-          }))
+        if (draft.description) metadata.description = draft.description
+        if (draft.publisher) metadata.publisher = String(draft.publisher).trim()
+        if (draft.publishedYear) metadata.publishedYear = String(draft.publishedYear).trim()
+        if (draft.asin) metadata.asin = String(draft.asin).trim()
+        if (draft.isbn) metadata.isbn = String(draft.isbn).trim()
+        if (draft.series) {
+          metadata.series = [
+            {
+              id: `new-${Math.floor(Math.random() * 10000)}`,
+              name: String(draft.series).trim(),
+              sequence: draft.sequence != null && draft.sequence !== '' ? String(draft.sequence).trim() : ''
+            }
+          ]
         }
 
         const payload = { metadata }
-        // updateMedia downloads cover when `url` is set (same as Match.vue)
-        if (result.cover) payload.url = result.cover
+        const coverUrl = String(draft.cover || '').trim()
+        if (coverUrl) payload.url = coverUrl
 
         await this.$axios.$patch(`/api/items/${job.oldLibraryItemId}/media`, payload)
         await this.$axios.$post(`/api/reprocess-jobs/${job.id}/resolve`)
         this.$toast.success(this.$strings.ToastItemDetailsUpdateSuccess || this.$strings.ToastReprocessQueued)
         this.searchResults = []
+        this.clearEditDraft()
         await this.load()
       } catch (error) {
         this.$toast.error(error.response?.data?.error || this.$strings.ToastReprocessFailed)
       } finally {
-        this.applyingKey = null
+        this.applying = false
       }
     },
     async cancelJob(job) {
       try {
         await this.$axios.$post(`/api/reprocess-jobs/${job.id}/cancel`)
+        this.clearEditDraft()
         await this.load()
       } catch (error) {
         this.$toast.error(error.response?.data?.error || this.$strings.ToastReprocessFailed)
@@ -269,16 +381,12 @@ export default {
       const parts = []
       if (job.stage) parts.push(`stage: ${job.stage}`)
       if (job.createdAt) {
-        // Sequelize JSON dates arrive as ISO strings. date-fns v2's format() only
-        // accepts Date|number — passing a string yields Invalid Date and throws
-        // RangeError mid-render, which leaves this page stuck on the loading spinner.
         const when = new Date(job.createdAt)
         const formatted = Number.isFinite(when.valueOf()) ? (this.$formatJsDatetime ? this.$formatJsDatetime(when) : when.toLocaleString()) : String(job.createdAt)
         parts.push(`started ${formatted}`)
       }
       return parts.join(' · ')
     },
-    // 0-based index of the furthest stage the job has reached
     reachedIndex(status) {
       const rank = { queued: 0, staging: 1, processing: 2, review: 2, fix: 2, failed: 2, completing: 3, complete: 3 }
       return rank[status] ?? 0
