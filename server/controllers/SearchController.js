@@ -5,6 +5,7 @@ const PodcastFinder = require('../finders/PodcastFinder')
 const AuthorFinder = require('../finders/AuthorFinder')
 const Database = require('../Database')
 const { isValidASIN, getQueryParamAsString, ValidationError, NotFoundError } = require('../utils')
+const { metadataFromUrl, toSearchResult } = require('../utils/metadataFromUrl')
 
 // Provider name mappings for display purposes
 const providerMap = {
@@ -219,6 +220,37 @@ class SearchController {
         }
       }
       return res.status(500).json({ error: 'Internal server error' })
+    }
+  }
+
+  /**
+   * POST: /api/search/books/from-url
+   * User-initiated: fetch a public book/product page and extract metadata
+   * (Open Graph / JSON-LD, optionally refined by Ollama when AI is enabled).
+   *
+   * Body: { url: string, useAi?: boolean }
+   * Returns: { results: [searchResult], meta }
+   *
+   * @param {RequestWithUser} req
+   * @param {Response} res
+   */
+  async findBookFromUrl(req, res) {
+    try {
+      if (!req.user?.isAdminOrUp) {
+        return res.sendStatus(403)
+      }
+      const url = typeof req.body?.url === 'string' ? req.body.url.trim() : ''
+      if (!url) {
+        return res.status(400).json({ error: 'url is required' })
+      }
+      const useAi = req.body?.useAi !== false
+      const meta = await metadataFromUrl(url, { useAi })
+      const result = toSearchResult(meta)
+      res.json({ results: [result], meta })
+    } catch (error) {
+      Logger.error(`[SearchController] findBookFromUrl: ${error.message}`)
+      const status = /Invalid URL|must be http|Empty response|did not return HTML|Could not extract/i.test(error.message) ? 400 : 500
+      return res.status(status).json({ error: error.message || 'Failed to extract metadata from URL' })
     }
   }
 
