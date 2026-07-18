@@ -91,7 +91,10 @@ export default {
       this.loading = true
       try {
         const data = await this.$axios.$get('/api/reprocess-jobs').catch(() => null)
-        this.jobs = data?.jobs || []
+        this.jobs = Array.isArray(data?.jobs) ? data.jobs : []
+      } catch (error) {
+        console.error('[reprocess] failed to load jobs', error)
+        this.jobs = []
       } finally {
         this.loaded = true
         this.loading = false
@@ -157,7 +160,18 @@ export default {
     jobSubtitle(job) {
       const parts = []
       if (job.stage) parts.push(`stage: ${job.stage}`)
-      if (job.createdAt) parts.push(`started ${this.$formatDatetime ? this.$formatDatetime(job.createdAt) : new Date(job.createdAt).toLocaleString()}`)
+      if (job.createdAt) {
+        // Sequelize JSON dates arrive as ISO strings. date-fns v2's format() only
+        // accepts Date|number — passing a string yields Invalid Date and throws
+        // RangeError mid-render, which leaves this page stuck on the loading spinner.
+        const when = new Date(job.createdAt)
+        const formatted = Number.isFinite(when.valueOf())
+          ? this.$formatJsDatetime
+            ? this.$formatJsDatetime(when)
+            : when.toLocaleString()
+          : String(job.createdAt)
+        parts.push(`started ${formatted}`)
+      }
       return parts.join(' · ')
     },
     // 0-based index of the furthest stage the job has reached
