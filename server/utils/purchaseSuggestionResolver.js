@@ -138,7 +138,10 @@ function scoreProviderHit(hit, candidate) {
     const seq = String(candidate.seriesSequence).trim()
     const seqRe = new RegExp(`(?:^|[^0-9])0*${seq.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:[^0-9]|$)`)
     if (seqRe.test(hitTitle) || seqRe.test(hit.subtitle || '')) score += 0.2
-    else score -= 0.2 // wrong volume is common when searching "Series Book N"
+    // wrong volume is common when searching "Series Book N" — but only penalize
+    // titles that carry some number; unnumbered titles (e.g. "System Collapse"
+    // for Murderbot #7) are not evidence of a wrong volume
+    else if (/\d/.test(hitTitle) || /\d/.test(hit.subtitle || '')) score -= 0.2
   }
 
   // Author
