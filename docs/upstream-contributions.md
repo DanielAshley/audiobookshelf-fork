@@ -91,13 +91,19 @@ learn the upstream review cadence on the safest change first.
 - **Fix:** added `trim-whitespace` to the six matching Match-tab inputs (title, subtitle,
   publisher, language, ISBN, ASIN). 6-line diff, reuses the existing tested prop — no new
   logic, exact parity with the Details tab, which is precisely what the issue asks.
-- **Verification so far:** correct-by-construction (identical to shipped `BookDetailsEdit.vue`
-  usage; prop chain `trim-whitespace → TextInputWithLabel → TextInput.trim()` confirmed).
-  Formatting conforms to `.prettierrc`/`.editorconfig`.
-- **Before PR (open):** capture before/after screenshots or a short video (PR template
-  requires it for client changes) by running the client; Daniel to review/own the change.
-  Client deps aren't installed here and there are no Cypress tests for this component, so the
-  behavioral check is the manual UI capture.
+- **Verification:** behavior confirmed via a Cypress component test (the project's own client
+  test framework) run headless in Chrome under `xvfb`. Mounts the real
+  `ui-text-input-with-label` twice — without the prop (keeps `"  System Collapse  "`) and with
+  it (trims to `"System Collapse"`) — assertions pass and a before/after screenshot was
+  captured. Also correct-by-construction: identical to shipped `BookDetailsEdit.vue` usage;
+  formatting conforms to `.prettierrc`/`.editorconfig`.
+  - Screenshot: `client/cypress/screenshots/MatchTrimWhitespace.cy.js/match-trim-before-after.png`
+    (harness spec `client/cypress/tests/components/MatchTrimWhitespace.cy.js` left **untracked**
+    so the contrib branch stays a clean 6-line diff).
+- **Before PR (open):** Daniel to review/own the change; then fill the PR template (`Fixes #5293`,
+  attach the before/after image), push to the GitHub fork, and open the PR. Optional nicety: an
+  ideal PR screenshot would be the full Match modal in the running app rather than the component
+  harness, but the harness uses the real components + styling and clearly shows the delta.
 
 ### C2 — Refresh-token rotation grace window (#5281)
 - **Why:** clean, well-specified auth correctness bug; reporter even proposed the fix. Maps
@@ -164,3 +170,4 @@ migration), and missing security headers (HSTS / X-Content-Type-Options) as app-
 |------|--------|
 | 2026-07-18 | Doc created; backlog seeded from security audit + open upstream bugs; C1–C3 picked as first PRs. |
 | 2026-07-18 | Reviewed upstream contribution rules (added section, incl. AI-content policy → no Claude commit trailers on contrib branches). C1 implemented on `contrib/match-trim-whitespace` (commit 87e78064); pending screenshots + human review before PR. |
+| 2026-07-18 | C1 behaviorally verified via Cypress component test (Chrome + xvfb); before/after screenshot captured. Remaining before PR: Daniel review + open PR with the image. |
