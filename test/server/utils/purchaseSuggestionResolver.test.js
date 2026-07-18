@@ -1,8 +1,12 @@
 const { expect } = require('chai')
 const {
   normalizeTitleKey,
+  normalizeAsin,
+  isEnglishEdition,
+  isOwnedHit,
   scoreProviderHit,
-  buildSearchQueries
+  buildSearchQueries,
+  applyFinishedAuthorBoost
 } = require('../../../server/utils/purchaseSuggestionResolver')
 
 describe('purchaseSuggestionResolver', () => {
@@ -65,6 +69,45 @@ describe('purchaseSuggestionResolver', () => {
         { seriesName: 'Mark of the Fool', seriesSequence: '10', author: 'J.M. Clarke', title: 'Mark of the Fool Book 10' }
       )
       expect(good).to.be.greaterThan(bad)
+    })
+
+    it('penalizes non-English language rows', () => {
+      const en = scoreProviderHit(
+        { title: 'Project Hail Mary', author: 'Andy Weir', language: 'English' },
+        { title: 'Project Hail Mary', author: 'Andy Weir' }
+      )
+      const it = scoreProviderHit(
+        { title: 'Project Hail Mary', author: 'Andy Weir', language: 'Italian' },
+        { title: 'Project Hail Mary', author: 'Andy Weir' }
+      )
+      expect(en).to.be.greaterThan(it)
+    })
+  })
+
+  describe('ownership + English helpers', () => {
+    it('normalizes ASINs', () => {
+      expect(normalizeAsin(' b08g9prs1k ')).to.equal('B08G9PRS1K')
+    })
+
+    it('treats English variants as English', () => {
+      expect(isEnglishEdition({ language: 'English' })).to.equal(true)
+      expect(isEnglishEdition({ language: 'en' })).to.equal(true)
+      expect(isEnglishEdition({ language: null })).to.equal(true)
+      expect(isEnglishEdition({ language: 'German' })).to.equal(false)
+    })
+
+    it('detects owned by title or ASIN', () => {
+      const owned = { titles: new Set(['project hail mary']), asins: new Set(['B08G9PRS1K']) }
+      expect(isOwnedHit({ title: 'Project Hail Mary (Unabridged)', asin: null }, owned)).to.equal(true)
+      expect(isOwnedHit({ title: 'Other Book', asin: 'B08G9PRS1K' }, owned)).to.equal(true)
+      expect(isOwnedHit({ title: 'Other Book', asin: 'B000000000' }, owned)).to.equal(false)
+    })
+
+    it('boosts finished authors', () => {
+      const weights = new Map([['andy weir', 3]])
+      const base = 0.7
+      const boosted = applyFinishedAuthorBoost(base, 'Andy Weir', weights)
+      expect(boosted).to.be.greaterThan(base)
     })
   })
 })

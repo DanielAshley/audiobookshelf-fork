@@ -1,4 +1,5 @@
 const { DataTypes, Model } = require('sequelize')
+const Logger = require('../Logger')
 
 /**
  * AI-generated suggestion for the user: either a "next-book" recommendation
@@ -31,6 +32,10 @@ class Suggestion extends Model {
     this.score
     /** @type {string|null} One-line LLM rationale ("why this book") */
     this.rationale
+    /** @type {string|null} Provider cover image URL (purchase suggestions) */
+    this.coverUrl
+    /** @type {string|null} Audible ASIN when validated against Audible US */
+    this.asin
     /** @type {Date} When this suggestion was last generated */
     this.generatedAt
     /** @type {Date} */
@@ -73,6 +78,8 @@ class Suggestion extends Model {
           defaultValue: 0
         },
         rationale: DataTypes.TEXT,
+        coverUrl: DataTypes.TEXT,
+        asin: DataTypes.STRING,
         generatedAt: {
           type: DataTypes.DATE,
           allowNull: false,
@@ -89,6 +96,30 @@ class Suggestion extends Model {
         ]
       }
     )
+  }
+
+  /**
+   * Ensure coverUrl + asin columns exist. This fork pins package version at
+   * 2.35.0 so version-gated umzug migrations for 2.35.4+ never fire — same
+   * pattern as ReprocessJob.ensureTriggeredByColumn.
+   *
+   * @param {import('sequelize').Sequelize} sequelize
+   */
+  static async ensureCoverAsinColumns(sequelize) {
+    try {
+      const [columns] = await sequelize.query(`PRAGMA table_info(suggestions)`)
+      if (!columns.length) return
+      if (!columns.some((c) => c.name === 'coverUrl')) {
+        await sequelize.query(`ALTER TABLE suggestions ADD COLUMN coverUrl TEXT`)
+        Logger.info('[Suggestion] Added coverUrl column to suggestions')
+      }
+      if (!columns.some((c) => c.name === 'asin')) {
+        await sequelize.query(`ALTER TABLE suggestions ADD COLUMN asin TEXT`)
+        Logger.info('[Suggestion] Added asin column to suggestions')
+      }
+    } catch (error) {
+      Logger.warn(`[Suggestion] Could not ensure coverUrl/asin columns: ${error.message}`)
+    }
   }
 
   /**

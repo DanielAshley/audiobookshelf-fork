@@ -1,18 +1,19 @@
 /**
  * Resolve / validate purchase suggestions against real metadata providers.
  *
- * Gap detection and LLM prompts often invent placeholders like
- * "Murderbot Diaries Book 9". Before we surface a purchase suggestion we
- * require a provider hit (Audible, then Google Books) that looks like a real
- * book and is not already owned.
+ * Policy for this fork:
+ *  - Prefer **Audible.com (US)** only for catalog validation
+ *  - Prefer **English** language editions
+ *  - Drop titles/ASINs already owned
+ *  - Series-gap placeholders and LLM hallucinations must match a real catalog hit
  */
 
 const BookFinder = require('../finders/BookFinder')
 const Logger = require('../Logger')
-const { levenshteinSimilarity } = require('./index')
+const { levenshteinSimilarity, isValidASIN } = require('./index')
 
-// Audible first: Google Books free tier rate-limits easily (429) and is weak for audiobooks.
-const PROVIDERS = ['audible', 'google']
+/** Audible USA only — user preference for Suggested Purchases fine-tuning. */
+const PROVIDERS = ['audible']
 const MIN_ACCEPT_SCORE = 0.55
 
 /**
@@ -28,6 +29,16 @@ function normalizeTitleKey(title) {
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+/**
+ * @param {string|null|undefined} asin
+ * @returns {string}
+ */
+function normalizeAsin(asin) {
+  return String(asin || '')
+    .trim()
+    .toUpperCase()
 }
 
 /**
@@ -61,6 +72,40 @@ function authorOverlap(a, b) {
     }
   }
   return hits / ta.size
+}
+
+/**
+ * English-only filter for Audible US editions.
+ * Unknown language is allowed (many API rows omit it).
+ * @param {object} hit
+ * @returns {boolean}
+ */
+function isEnglishEdition(hit) {
+  const lang = hit?.language
+  if (!lang) return true
+  const l = String(lang).toLowerCase().trim()
+  return l === 'english' || l === 'en' || l.startsWith('en-') || l.startsWith('en_') || l.startsWith('english')
+}
+
+/**
+ * @typedef {object} OwnedSets
+ * @property {Set<string>} titles — normalizeTitleKey values
+ * @property {Set<string>} asins — uppercase ASINs
+ */
+
+/**
+ * @param {object} hit
+ * @param {OwnedSets|Set<string>} owned — Set for title-only legacy, or {titles, asins}
+ */
+function isOwnedHit(hit, owned) {
+  const titles = owned?.titles instanceof Set ? owned.titles : owned instanceof Set ? owned : new Set()
+  const asins = owned?.asins instanceof Set ? owned.asins : new Set()
+
+  const asin = normalizeAsin(hit?.asin)
+  if (asin && asins.has(asin)) return true
+  const key = normalizeTitleKey(hit?.title)
+  if (key && titles.has(key)) return true
+  return false
 }
 
 /**
@@ -101,6 +146,9 @@ function scoreProviderHit(hit, candidate) {
 
   // Soft penalty for dramatized adaptations as the primary suggestion
   if (/dramatized adaptation/i.test(hitTitle)) score -= 0.05
+
+  // Prefer English when language is known
+  if (hit.language && !isEnglishEdition(hit)) score -= 0.35
 
   return Math.max(0, Math.min(1, score))
 }
@@ -151,11 +199,11 @@ function buildSearchQueries(candidate) {
  * Search providers for the best real-book match for a purchase candidate.
  *
  * @param {object} candidate
- * @param {Set<string>} ownedTitleKeys — normalizeTitleKey values already owned
+ * @param {OwnedSets|Set<string>} owned
  * @param {{ providers?: string[], minScore?: number }} [options]
- * @returns {Promise<object|null>} resolved suggestion fields or null if unresolvable
+ * @returns {Promise<object|null>}
  */
-async function resolvePurchaseCandidate(candidate, ownedTitleKeys, options = {}) {
+async function resolvePurchaseCandidate(candidate, owned, options = {}) {
   const providers = options.providers || PROVIDERS
   const minScore = options.minScore ?? MIN_ACCEPT_SCORE
   const queries = buildSearchQueries(candidate)
@@ -167,6 +215,7 @@ async function resolvePurchaseCandidate(candidate, ownedTitleKeys, options = {})
     for (const provider of providers) {
       let results = []
       try {
+        // provider "audible" → Audible.com (US)
         results = await BookFinder.search(null, provider, q.title, q.author || '', null, null, { maxFuzzySearches: 0 })
       } catch (err) {
         Logger.debug(`[purchaseSuggestionResolver] ${provider} search failed for "${q.title}": ${err.message}`)
@@ -176,21 +225,24 @@ async function resolvePurchaseCandidate(candidate, ownedTitleKeys, options = {})
 
       for (const hit of results.slice(0, 8)) {
         if (!hit?.title) continue
-        const key = normalizeTitleKey(hit.title)
-        if (!key) continue
-        if (ownedTitleKeys.has(key)) continue
+        if (!isEnglishEdition(hit)) {
+          Logger.debug(`[purchaseSuggestionResolver] Skip non-English "${hit.title}" (${hit.language})`)
+          continue
+        }
+        if (isOwnedHit(hit, owned)) continue
 
         const matchScore = scoreProviderHit(hit, { ...candidate, title: candidate.title || q.title })
         if (matchScore < minScore) continue
 
         if (!best || matchScore > best.matchScore) {
-          // Prefer series metadata from the candidate when the provider omits it
           let seriesName = candidate.seriesName || null
           let seriesSequence = candidate.seriesSequence || null
           if (Array.isArray(hit.series) && hit.series.length) {
             seriesName = hit.series[0].series || hit.series[0].name || seriesName
             seriesSequence = hit.series[0].sequence != null ? String(hit.series[0].sequence) : seriesSequence
           }
+
+          const asin = hit.asin && isValidASIN(String(hit.asin).toUpperCase()) ? String(hit.asin).toUpperCase() : hit.asin || null
 
           best = {
             matchScore,
@@ -200,15 +252,16 @@ async function resolvePurchaseCandidate(candidate, ownedTitleKeys, options = {})
             seriesName,
             seriesSequence,
             cover: hit.cover || null,
-            asin: hit.asin || null,
+            coverUrl: hit.cover || null,
+            asin,
             isbn: hit.isbn || null,
             publishedYear: hit.publishedYear || null,
-            description: hit.description || null
+            description: hit.description || null,
+            language: hit.language || null
           }
         }
       }
 
-      // Good enough — stop searching further queries/providers
       if (best && best.matchScore >= 0.85) {
         return best
       }
@@ -219,11 +272,45 @@ async function resolvePurchaseCandidate(candidate, ownedTitleKeys, options = {})
 }
 
 /**
- * Validate a free-form LLM suggestion (title + author) against providers.
- * @param {{ title: string, author?: string|null, rationale?: string|null, confidence?: number }} item
- * @param {Set<string>} ownedTitleKeys
+ * Boost score when the hit's author is one the user already finishes.
+ * @param {number} score
+ * @param {string|null} author
+ * @param {Map<string, number>|Set<string>|null} finishedAuthorWeights — name→count or set of names
  */
-async function validateLlmPurchase(item, ownedTitleKeys) {
+function applyFinishedAuthorBoost(score, author, finishedAuthorWeights) {
+  if (!author || !finishedAuthorWeights) return score
+  const names = String(author)
+    .toLowerCase()
+    .split(/[,&/]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  let boost = 0
+  for (const name of names) {
+    if (finishedAuthorWeights instanceof Map) {
+      for (const [fav, count] of finishedAuthorWeights) {
+        if (name.includes(fav) || fav.includes(name) || levenshteinSimilarity(name, fav) >= 0.85) {
+          // More finishes → stronger preference (capped)
+          boost = Math.max(boost, Math.min(0.12, 0.04 * (count || 1)))
+        }
+      }
+    } else if (finishedAuthorWeights instanceof Set) {
+      for (const fav of finishedAuthorWeights) {
+        if (name.includes(fav) || fav.includes(name) || levenshteinSimilarity(name, fav) >= 0.85) {
+          boost = Math.max(boost, 0.08)
+        }
+      }
+    }
+  }
+  return Math.min(0.98, score + boost)
+}
+
+/**
+ * Validate a free-form LLM suggestion against Audible US (English).
+ * @param {object} item
+ * @param {OwnedSets|Set<string>} owned
+ * @param {{ finishedAuthorWeights?: Map<string, number> }} [ctx]
+ */
+async function validateLlmPurchase(item, owned, ctx = {}) {
   const resolved = await resolvePurchaseCandidate(
     {
       title: item.title,
@@ -231,15 +318,19 @@ async function validateLlmPurchase(item, ownedTitleKeys) {
       seriesName: item.seriesName || null,
       seriesSequence: item.seriesSequence || null
     },
-    ownedTitleKeys,
-    // Standalone titles without series/seq score ~0.55–0.85 after exact-title boost
+    owned,
     { minScore: 0.55 }
   )
   if (!resolved) return null
 
+  // Also reject if resolved ASIN is owned
+  if (resolved.asin && owned?.asins instanceof Set && owned.asins.has(normalizeAsin(resolved.asin))) {
+    return null
+  }
+
   const llmConfidence = typeof item.confidence === 'number' ? item.confidence : 0.6
-  // Cap by match quality so hallucinated-but-close names can't claim 0.8
-  const score = Math.max(0.35, Math.min(0.8, 0.4 * llmConfidence + 0.5 * resolved.matchScore))
+  let score = Math.max(0.35, Math.min(0.8, 0.4 * llmConfidence + 0.5 * resolved.matchScore))
+  score = applyFinishedAuthorBoost(score, resolved.author, ctx.finishedAuthorWeights || null)
 
   return {
     libraryItemId: null,
@@ -249,19 +340,20 @@ async function validateLlmPurchase(item, ownedTitleKeys) {
     seriesSequence: resolved.seriesSequence,
     score,
     rationale: typeof item.rationale === 'string' ? item.rationale.slice(0, 300) : null,
-    // Extra fields for possible future UI use (ignored by Suggestion model if not columns)
-    _cover: resolved.cover,
+    coverUrl: resolved.coverUrl || resolved.cover || null,
+    asin: resolved.asin || null,
     _provider: resolved.provider,
     _matchScore: resolved.matchScore
   }
 }
 
 /**
- * Resolve a series-gap placeholder into a real next book.
+ * Resolve a series-gap placeholder into a real next book on Audible US.
  * @param {import('./seriesGapDetector').SeriesGap & { author?: string|null }} gap
- * @param {Set<string>} ownedTitleKeys
+ * @param {OwnedSets|Set<string>} owned
+ * @param {{ finishedAuthorWeights?: Map<string, number> }} [ctx]
  */
-async function resolveSeriesGap(gap, ownedTitleKeys) {
+async function resolveSeriesGap(gap, owned, ctx = {}) {
   const resolved = await resolvePurchaseCandidate(
     {
       title: gap.suggestedTitle,
@@ -270,13 +362,21 @@ async function resolveSeriesGap(gap, ownedTitleKeys) {
       seriesSequence: gap.nextSequence,
       lastBookTitle: gap.lastBookTitle
     },
-    ownedTitleKeys,
+    owned,
     { minScore: 0.58 }
   )
   if (!resolved) {
-    Logger.info(`[purchaseSuggestionResolver] Dropped gap "${gap.seriesName}" #${gap.nextSequence} — no provider match`)
+    Logger.info(`[purchaseSuggestionResolver] Dropped gap "${gap.seriesName}" #${gap.nextSequence} — no Audible US English match`)
     return null
   }
+
+  if (resolved.asin && owned?.asins instanceof Set && owned.asins.has(normalizeAsin(resolved.asin))) {
+    Logger.info(`[purchaseSuggestionResolver] Dropped gap "${gap.seriesName}" #${gap.nextSequence} — ASIN already owned`)
+    return null
+  }
+
+  let score = Math.min(0.95, 0.7 + 0.25 * resolved.matchScore)
+  score = applyFinishedAuthorBoost(score, resolved.author, ctx.finishedAuthorWeights || null)
 
   return {
     libraryItemId: null,
@@ -284,19 +384,25 @@ async function resolveSeriesGap(gap, ownedTitleKeys) {
     author: resolved.author,
     seriesName: resolved.seriesName || gap.seriesName,
     seriesSequence: resolved.seriesSequence || gap.nextSequence,
-    score: Math.min(0.95, 0.7 + 0.25 * resolved.matchScore), // high, but scaled by match
-    rationale: `Next in the ${gap.seriesName} series after "${gap.lastBookTitle}" (matched via ${resolved.provider}).`,
-    _cover: resolved.cover,
+    score,
+    rationale: `Next in the ${gap.seriesName} series after "${gap.lastBookTitle}" (Audible US).`,
+    coverUrl: resolved.coverUrl || resolved.cover || null,
+    asin: resolved.asin || null,
     _provider: resolved.provider,
     _matchScore: resolved.matchScore
   }
 }
 
 module.exports = {
+  PROVIDERS,
   normalizeTitleKey,
+  normalizeAsin,
+  isEnglishEdition,
+  isOwnedHit,
   scoreProviderHit,
   buildSearchQueries,
   resolvePurchaseCandidate,
   validateLlmPurchase,
-  resolveSeriesGap
+  resolveSeriesGap,
+  applyFinishedAuthorBoost
 }

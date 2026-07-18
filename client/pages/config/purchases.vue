@@ -2,15 +2,16 @@
   <div>
     <app-settings-content :header-text="$strings.HeaderSuggestedPurchases">
       <div class="mb-4 flex items-center gap-3">
-        <p class="text-sm text-white/60 grow">{{ $strings.LabelAIPurchaseNoSuggestions }}</p>
+        <p class="text-sm text-white/60 grow">{{ $strings.LabelAIPurchaseHelp }}</p>
         <ui-btn small :loading="refreshing" @click="refresh">{{ $strings.LabelAIPurchaseRefresh }}</ui-btn>
       </div>
 
       <div v-if="purchases.length" class="space-y-3">
-        <div v-for="(item, index) in purchases" :key="index" class="flex items-start gap-4 p-3 rounded bg-primary/20 hover:bg-primary/30 transition-colors">
-          <!-- Index badge -->
-          <div class="w-8 h-8 rounded-full bg-primary/50 flex items-center justify-center shrink-0 mt-0.5">
-            <span class="text-sm font-bold text-white/80">{{ index + 1 }}</span>
+        <div v-for="(item, index) in purchases" :key="item.id || index" class="flex items-start gap-4 p-3 rounded bg-primary/20 hover:bg-primary/30 transition-colors">
+          <!-- Cover from Audible US validation (or index badge) -->
+          <div class="shrink-0 w-14 h-20 rounded overflow-hidden bg-primary/50 flex items-center justify-center">
+            <img v-if="item.coverUrl" :src="item.coverUrl" :alt="item.title" class="w-full h-full object-cover" loading="lazy" @error="onCoverError($event)" />
+            <span v-else class="text-sm font-bold text-white/80">{{ index + 1 }}</span>
           </div>
 
           <!-- Content -->
@@ -20,6 +21,7 @@
             <p v-if="item.seriesName" class="text-xs text-white/50 mt-0.5">
               {{ item.seriesName }}<span v-if="item.seriesSequence"> #{{ item.seriesSequence }}</span>
             </p>
+            <p v-if="item.asin" class="text-xs text-white/40 mt-0.5 font-mono">ASIN {{ item.asin }}</p>
             <p v-if="item.rationale" class="text-xs text-white/60 italic mt-1">{{ item.rationale }}</p>
           </div>
 
@@ -41,6 +43,7 @@
       <div v-else-if="loaded && !purchases.length" class="py-8 text-center text-white/40">
         <span class="material-symbols text-4xl mb-2 block">shopping_cart</span>
         <p>{{ $strings.LabelAIPurchaseNoSuggestions }}</p>
+        <p class="text-xs mt-2 max-w-md mx-auto">{{ $strings.LabelAIPurchaseEmptyHelp }}</p>
       </div>
 
       <div v-if="!loaded" class="py-8 text-center text-white/40">
@@ -93,11 +96,16 @@ export default {
       const q = item.author ? `${item.title} ${item.author}` : item.title
       return encodeURIComponent(q)
     },
+    /** Prefer ASIN deep-link on Audible.com (US) when validated. */
     audibleUrl(item) {
+      if (item.asin) return `https://www.audible.com/pd/${encodeURIComponent(item.asin)}`
       return `https://www.audible.com/search?keywords=${this.searchQuery(item)}`
     },
     goodreadsUrl(item) {
       return `https://www.goodreads.com/search?q=${this.searchQuery(item)}`
+    },
+    onCoverError(e) {
+      if (e?.target) e.target.style.display = 'none'
     }
   }
 }

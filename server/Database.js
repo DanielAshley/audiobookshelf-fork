@@ -217,6 +217,7 @@ class Database {
     await this.models.reprocessJob.ensureSingleActiveJobIndex(this.sequelize)
     // triggeredBy column for pre-existing tables (T13.3) — sync() doesn't alter
     await this.models.reprocessJob.ensureTriggeredByColumn(this.sequelize)
+    await this.models.suggestion.ensureCoverAsinColumns(this.sequelize)
 
     await this.loadData()
 

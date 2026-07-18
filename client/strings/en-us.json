@@ -241,6 +241,9 @@
   "LabelAIPurchaseGoodreads": "Goodreads",
   "LabelAIPurchaseRefresh": "Refresh suggestions",
   "LabelAIPurchaseNoSuggestions": "No purchase suggestions yet. Enable AI in Settings and refresh to generate them.",
+  "LabelAIPurchaseHelp": "Suggestions are validated against Audible.com (US, English) and ranked toward authors you finish. Refresh can take up to a minute.",
+  "LabelAIPurchaseEmptyHelp": "Empty list means no Audible US English matches passed validation (missing sequels and unconfirmed titles are filtered out).",
+
   "LabelAISuggestions": "Suggested Books",
   "LabelAIEnabled": "Enable AI suggestions",
   "LabelAIEnabledHelp": "Use a local Ollama model to generate personalised next-book and purchase suggestions. Ollama must be running locally. AI features degrade gracefully when Ollama is unavailable.",
