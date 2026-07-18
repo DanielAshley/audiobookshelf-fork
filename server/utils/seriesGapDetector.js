@@ -14,6 +14,7 @@
  * @property {string}      bookTitle
  * @property {string|null} sequence       — numeric string or null
  * @property {string|null} seriesName
+ * @property {string|null} [author]       — author(s) of this book, if known
  *
  * @typedef {object} ProgressInput
  * @property {string}  bookId
@@ -25,6 +26,7 @@
  * @property {string|null} lastSequence   — sequence of that book
  * @property {string|null} nextSequence   — best-guess next sequence ("N+1" or null)
  * @property {string}      suggestedTitle — human-readable title hint for T6.2 LLM prompt
+ * @property {string|null} [author]       — author from the last finished book (for provider search)
  */
 
 /**
@@ -70,6 +72,8 @@ function detectGaps(seriesList, progressByBookId) {
       lastBookTitle: lastBook.bookTitle,
       lastSequence: lastBook.sequence || null,
       nextSequence,
+      author: lastBook.author || null,
+      // Placeholder only — callers must resolve via a real provider before showing
       suggestedTitle: nextSequence
         ? `${series.seriesName} Book ${nextSequence}`
         : `Next book in ${series.seriesName}`

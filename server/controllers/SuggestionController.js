@@ -4,6 +4,7 @@ const { isBuiltinMetadataUpdaterDisabled } = require('../utils/metadataUpdaterCo
 const { promptJSON, isReachable, getConfig, listModels } = require('../utils/ollama')
 const { scoreAllSeries } = require('../utils/suggestionScorer')
 const { detectGaps } = require('../utils/seriesGapDetector')
+const { normalizeTitleKey, resolveSeriesGap, validateLlmPurchase } = require('../utils/purchaseSuggestionResolver')
 
 /**
  * Controller for AI suggestion endpoints.
@@ -232,14 +233,13 @@ class SuggestionController {
       progressByBookId[mp.mediaItemId] = { bookId: mp.mediaItemId, isFinished: !!mp.isFinished }
     }
 
-    // Load all book library items with series data (same association shape as
-    // scoreCandidates: include `series` directly → book.series with .bookSeries join row)
+    // Load all book library items with series + authors (afterFind maps book → media)
     const libraryItems = await Database.libraryItemModel.findAll({
       where: { mediaType: 'book' },
       include: [
         {
           model: Database.bookModel,
-          include: [{ model: Database.seriesModel }]
+          include: [{ model: Database.seriesModel }, { model: Database.authorModel }]
         }
       ]
     })
@@ -250,14 +250,16 @@ class SuggestionController {
       // LibraryItem's afterFind hook moves `book` onto `media` and deletes `book`, so read li.media
       const book = li.media
       if (!book?.series?.length) continue
+      const authors = (book.authors || []).map((a) => a.name).filter(Boolean).join(', ') || null
       for (const s of book.series) {
         const key = s.id
         if (!seriesMap[key]) seriesMap[key] = { seriesName: s.name || key, items: [] }
         seriesMap[key].items.push({
-          bookId:    book.id,
+          bookId: book.id,
           bookTitle: book.title,
-          sequence:  s.bookSeries?.sequence || null,
-          seriesName: s.name || null
+          sequence: s.bookSeries?.sequence || null,
+          seriesName: s.name || null,
+          author: authors
         })
       }
     }
@@ -275,106 +277,180 @@ class SuggestionController {
    */
   /**
    * Generate purchase suggestions by combining:
-   *   1. Series gaps (T6.1) — deterministic, high confidence
-   *   2. LLM "you might like" based on finished books — LLM, lower confidence
-   * Deduplicates against all owned titles (case-insensitive).
+   *   1. Series gaps — find N+1 missing from library, then resolve a REAL title via providers
+   *   2. LLM "you might like" — propose titles, then validate each against providers
+   *
+   * Nothing is shown unless a provider (Audible / Google Books) confirms a real match
+   * that is not already owned. Placeholder titles like "Series Book 9" are never persisted.
    *
    * @param {import('../models/User')} user
    * @returns {Promise<import('../models/Suggestion')[]>}
    */
   async generatePurchaseSuggestions(user) {
-    // ── Collect owned titles for dedup ────────────────────────────────────────
+    // ── Collect owned titles for dedup (afterFind maps book → media) ──────────
     const allLibraryItems = await Database.libraryItemModel.findAll({
       where: { mediaType: 'book' },
       include: [{ model: Database.bookModel, attributes: ['title'] }]
     })
-    const ownedTitles = new Set(
-      allLibraryItems.map((li) => (li.book?.title || '').toLowerCase().trim()).filter(Boolean)
-    )
-
-    const rows = []
-
-    // ── Phase 1: series gaps ──────────────────────────────────────────────────
-    const gaps = await this.detectSeriesGaps(user)
-    for (const gap of gaps) {
-      rows.push({
-        libraryItemId: null,
-        title: gap.suggestedTitle,
-        author: null,
-        seriesName: gap.seriesName,
-        seriesSequence: gap.nextSequence,
-        score: 0.9, // high confidence — deterministic
-        rationale: `Next in the ${gap.seriesName} series after "${gap.lastBookTitle}".`
-      })
+    const ownedTitles = new Set()
+    for (const li of allLibraryItems) {
+      const title = li.media?.title || li.book?.title
+      const key = normalizeTitleKey(title)
+      if (key) ownedTitles.add(key)
     }
 
-    // ── Phase 2: LLM "you might like" ────────────────────────────────────────
+    const rows = []
+    const acceptedKeys = new Set(ownedTitles)
+
+    // ── Phase 1: series gaps → provider-resolved real titles ──────────────────
+    const gaps = await this.detectSeriesGaps(user)
+    Logger.info(`[SuggestionController] purchase: ${gaps.length} series gap(s) to resolve`)
+    let gapsResolved = 0
+    let gapsDropped = 0
+    // Cap provider fan-out so refresh stays responsive
+    const MAX_GAPS = 12
+    for (const gap of gaps.slice(0, MAX_GAPS)) {
+      const resolved = await resolveSeriesGap(gap, acceptedKeys)
+      if (!resolved) {
+        gapsDropped++
+        continue
+      }
+      const key = normalizeTitleKey(resolved.title)
+      if (acceptedKeys.has(key)) {
+        gapsDropped++
+        continue
+      }
+      acceptedKeys.add(key)
+      rows.push({
+        libraryItemId: null,
+        title: resolved.title,
+        author: resolved.author,
+        seriesName: resolved.seriesName,
+        seriesSequence: resolved.seriesSequence,
+        score: resolved.score,
+        rationale: resolved.rationale
+      })
+      gapsResolved++
+    }
+    Logger.info(`[SuggestionController] purchase gaps: ${gapsResolved} resolved, ${gapsDropped} dropped (no provider match / owned)`)
+
+    // ── Phase 2: LLM "you might like" → provider-validated ────────────────────
     const { reachable } = await isReachable()
     if (reachable) {
-      // Build reading history from finished books
       const allProgress = await Database.mediaProgressModel.findAll({
         where: { userId: user.id }
       })
-      const finishedBookIds = new Set(
-        allProgress.filter((mp) => mp.isFinished).map((mp) => mp.mediaItemId)
-      )
+      const finishedBookIds = new Set(allProgress.filter((mp) => mp.isFinished).map((mp) => mp.mediaItemId))
 
       if (finishedBookIds.size > 0) {
-        // Load finished books for context
         const finishedItems = await Database.libraryItemModel.findAll({
           where: { mediaType: 'book' },
-          include: [{
-            model: Database.bookModel,
-            attributes: ['id', 'title'],
-            include: [{ model: Database.bookAuthorModel, include: [{ model: Database.authorModel, attributes: ['name'] }] }]
-          }]
+          include: [
+            {
+              model: Database.bookModel,
+              attributes: ['id', 'title'],
+              include: [{ model: Database.authorModel, attributes: ['name'] }]
+            }
+          ]
         })
 
         const finishedBooks = finishedItems
-          .filter((li) => finishedBookIds.has(li.book?.id))
-          .map((li) => {
-            const authors = (li.book.bookAuthors || []).map((ba) => ba.author?.name).filter(Boolean)
-            return `"${li.book.title}" by ${authors.join(', ') || 'Unknown'}`
+          .filter((li) => {
+            const book = li.media || li.book
+            return book && finishedBookIds.has(book.id)
           })
-          .slice(0, 30) // cap context size
+          .map((li) => {
+            const book = li.media || li.book
+            const authors = (book.authors || []).map((a) => a.name).filter(Boolean)
+            return `"${book.title}" by ${authors.join(', ') || 'Unknown'}`
+          })
+          .slice(0, 30)
 
-        const prompt = [
-          'You are an audiobook recommendation assistant.',
-          'Based on the user\'s reading history below, suggest up to 5 audiobooks they do NOT already own.',
-          'These should be books similar in genre, author, or theme to what they have read.',
-          '',
-          'Return ONLY a JSON array — no other text — where each element is:',
-          '{"title": "<book title>", "author": "<author name>", "rationale": "<one sentence why>", "confidence": <0.0-1.0>}',
-          '',
-          'Reading history (recently finished):',
-          finishedBooks.join('\n')
-        ].join('\n')
+        Logger.info(`[SuggestionController] purchase LLM context: ${finishedBooks.length} finished book(s)`)
+        if (finishedBooks.length) {
+          const prompt = [
+            'You are an audiobook recommendation assistant.',
+            "Based on the user's finished books below, suggest up to 5 REAL, published audiobooks they do NOT already own.",
+            'Only suggest books that actually exist (correct official title + author). Do NOT invent titles, sequels, or placeholder names like "Series Book N".',
+            'Prefer well-known published works in similar genres/authors/themes.',
+            '',
+            'Return a JSON object of the form:',
+            '{"suggestions":[{"title":"<exact published title>","author":"<author name>","rationale":"<one sentence why>","confidence":0.0}]}',
+            'Use between 1 and 5 items in "suggestions". No other keys required.',
+            '',
+            'Reading history (finished):',
+            finishedBooks.join('\n')
+          ].join('\n')
 
-        const llmResult = await promptJSON(prompt, {
-          system: 'You are a helpful audiobook recommendation assistant. Respond only with valid JSON.'
-        })
+          const llmResult = await promptJSON(prompt, {
+            system: 'You recommend only real published books. Respond only with valid JSON.',
+            // Purchase lists are larger than next-book rationales — give the model room
+            numPredict: 1600,
+            timeoutMs: 90000
+          })
 
-        if (Array.isArray(llmResult)) {
-          for (const item of llmResult) {
-            if (typeof item.title !== 'string' || !item.title.trim()) continue
-            const titleKey = item.title.toLowerCase().trim()
+          // Normalize array-or-wrapped response (same as ollamaRerank)
+          let items = llmResult
+          if (!Array.isArray(items) && items && typeof items === 'object') {
+            const nested = Object.values(items).find((v) => Array.isArray(v))
+            if (nested) items = nested
+            else if (items.title) items = [items]
+            else items = null
+          }
 
-            // Skip if already owned or already in rows from gap detection
-            if (ownedTitles.has(titleKey)) continue
-            if (rows.some((r) => r.title?.toLowerCase().trim() === titleKey)) continue
+          let llmAccepted = 0
+          let llmDropped = 0
+          if (!Array.isArray(items) || !items.length) {
+            Logger.warn(`[SuggestionController] purchase LLM returned no usable list (type=${llmResult == null ? 'null' : Array.isArray(llmResult) ? 'array' : typeof llmResult})`)
+          } else {
+            for (const item of items.slice(0, 8)) {
+              if (typeof item?.title !== 'string' || !item.title.trim()) {
+                llmDropped++
+                continue
+              }
+              const rawKey = normalizeTitleKey(item.title)
+              if (acceptedKeys.has(rawKey)) {
+                llmDropped++
+                continue
+              }
 
-            rows.push({
-              libraryItemId: null,
-              title: item.title.trim(),
-              author: typeof item.author === 'string' ? item.author.trim() : null,
-              seriesName: null,
-              seriesSequence: null,
-              score: Math.max(0, Math.min(0.8, typeof item.confidence === 'number' ? item.confidence : 0.6)),
-              rationale: typeof item.rationale === 'string' ? item.rationale.slice(0, 300) : null
-            })
+              const validated = await validateLlmPurchase(
+                {
+                  title: item.title.trim(),
+                  author: typeof item.author === 'string' ? item.author.trim() : null,
+                  rationale: typeof item.rationale === 'string' ? item.rationale : null,
+                  confidence: typeof item.confidence === 'number' ? item.confidence : 0.6
+                },
+                acceptedKeys
+              )
+              if (!validated) {
+                llmDropped++
+                Logger.info(`[SuggestionController] Dropped LLM purchase "${item.title}" by ${item.author || '?'} — no provider match`)
+                continue
+              }
+              const key = normalizeTitleKey(validated.title)
+              if (acceptedKeys.has(key)) {
+                llmDropped++
+                continue
+              }
+              acceptedKeys.add(key)
+              rows.push({
+                libraryItemId: null,
+                title: validated.title,
+                author: validated.author,
+                seriesName: validated.seriesName,
+                seriesSequence: validated.seriesSequence,
+                score: validated.score,
+                rationale: validated.rationale
+              })
+              llmAccepted++
+            }
+            Logger.info(`[SuggestionController] purchase LLM: ${llmAccepted} accepted, ${llmDropped} dropped of ${items.length} proposed`)
           }
         }
       }
+    } else {
+      Logger.debug('[SuggestionController] Ollama unreachable — purchase suggestions are gap-only (provider-resolved)')
     }
 
     if (!rows.length) {
@@ -382,9 +458,8 @@ class SuggestionController {
       return []
     }
 
-    // Sort: gap-based (score 0.9) first, LLM suggestions by confidence
     rows.sort((a, b) => b.score - a.score)
-
+    Logger.info(`[SuggestionController] purchase: persisting ${rows.length} validated suggestion(s) for "${user.username}"`)
     return Database.suggestionModel.replaceForUser(user.id, 'purchase', rows)
   }
 

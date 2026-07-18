@@ -105,6 +105,7 @@ async function promptJSON(prompt, options = {}) {
     return null
   }
 
+  const numPredict = Number.isFinite(options.numPredict) ? options.numPredict : 800
   const body = {
     model,
     prompt,
@@ -114,7 +115,7 @@ async function promptJSON(prompt, options = {}) {
     // otherwise spend the token budget on chain-of-thought and return an empty
     // `response`. Safe no-op on non-thinking models. (Fixes empty rationales — T5.7.)
     think: false,
-    options: { num_predict: 800 }
+    options: { num_predict: numPredict }
   }
   if (options.system) body.system = options.system
 
@@ -129,12 +130,12 @@ async function promptJSON(prompt, options = {}) {
       return null
     }
 
-    try {
-      return JSON.parse(raw)
-    } catch {
-      Logger.warn(`[Ollama] Model response was not valid JSON: ${raw.slice(0, 200)}`)
+    const parsed = parseJsonLoose(raw)
+    if (parsed == null) {
+      Logger.warn(`[Ollama] Model response was not valid JSON: ${String(raw).slice(0, 200)}`)
       return null
     }
+    return parsed
   } catch (err) {
     if (err.code === 'ECONNREFUSED' || err.code === 'ENOTFOUND' || err.code === 'ECONNRESET') {
       Logger.debug(`[Ollama] Server unreachable (${err.code}) — skipping AI step`)
@@ -147,4 +148,47 @@ async function promptJSON(prompt, options = {}) {
   }
 }
 
-module.exports = { getConfig, isReachable, listModels, promptJSON }
+/**
+ * Parse model JSON, tolerating markdown fences and truncated-but-salvageable payloads.
+ * @param {string} raw
+ * @returns {object|array|null}
+ */
+function parseJsonLoose(raw) {
+  if (raw == null) return null
+  let text = String(raw).trim()
+  if (!text) return null
+
+  // Strip ```json ... ``` fences if the model ignored format:json
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  if (fence) text = fence[1].trim()
+
+  const attempts = [text]
+  // Prefer array extract for recommendation lists
+  const arr = text.match(/\[[\s\S]*\]/)
+  if (arr) attempts.push(arr[0])
+  const obj = text.match(/\{[\s\S]*\}/)
+  if (obj) attempts.push(obj[0])
+
+  for (const candidate of attempts) {
+    try {
+      return JSON.parse(candidate)
+    } catch {
+      // continue
+    }
+  }
+
+  // Last resort: truncate to last complete } or ] for cut-off responses
+  for (const endChar of ['}', ']']) {
+    const idx = text.lastIndexOf(endChar)
+    if (idx > 0) {
+      try {
+        return JSON.parse(text.slice(0, idx + 1))
+      } catch {
+        // continue
+      }
+    }
+  }
+  return null
+}
+
+module.exports = { getConfig, isReachable, listModels, promptJSON, parseJsonLoose }
