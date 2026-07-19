@@ -78,6 +78,26 @@ describe('parseNameString', () => {
       const result = parse('John Smith,')
       expect(result.names).to.deep.equal(['John Smith'])
     })
+
+    // #5367: a single mononym / unparseable name at the start of a comma-separated
+    // "First Last" list must not flip the whole list into "Last, First" pairing mode
+    // (which merged adjacent names two-at-a-time and dropped the odd trailing one).
+    it('does not pair a First Last list that starts with a mononym', () => {
+      const result = parse('Cher, Paul Panting, Stephen Webb, Julian Glover')
+      expect(result.names).to.deep.equal(['Cher', 'Paul Panting', 'Stephen Webb', 'Julian Glover'])
+    })
+
+    it('keeps all narrators (odd count) in a large comma-separated First Last list', () => {
+      const input = 'Joanna Wyatt, Paul Panting, Stephen Webb, Julian Glover, Tim Bentinck, Doulas Blackwell, Nigel Carrington, Teresa Gallagher, Eve Karpf, Kate Lock, Arthur Mitchell, Gordon Reid, William Roberts, Anne Rosenfeld, Stephen Thorne, Andrew Branch, Alison Dowling, Susan Sheridan, Stephen Grief, Garrick Hagon, Liza Ross, Hayward Morse'
+      const expected = input.split(',').map((n) => n.trim())
+      const result = parse(input)
+      expect(result.names).to.deep.equal(expected)
+    })
+
+    it('still pairs a genuine Last, First list led by a single-word last name', () => {
+      const result = parse('Wyatt, Joanna, Panting, Paul')
+      expect(result.names).to.deep.equal(['Joanna Wyatt', 'Paul Panting'])
+    })
   })
 
   describe('nameToLastFirst', () => {

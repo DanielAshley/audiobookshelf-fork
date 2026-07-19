@@ -74,7 +74,18 @@ module.exports.parse = (nameString) => {
   } else {
     // Determines whether this is formatted as last, first or first last (only if using comma separator)
     // Example: "Smith; James Jones" -> ["Smith", "James Jones"]
-    let firstChunkIsALastName = !isCommaSeparated ? false : checkIsALastName(splitNames[0])
+    //
+    // A "Last, First" list alternates last-name and first-name parts, so roughly half its
+    // chunks look like last names. A plain "First Last, First Last, ..." list has (almost)
+    // none. Deciding from only the first chunk means a single mononym or unparseable name at
+    // the start (e.g. "Cher, Paul Panting, ...") wrongly flips the whole list into pairing
+    // mode and merges every adjacent pair. Require the first chunk AND at least half of the
+    // chunks to look like last names before treating the list as "Last, First". (#5367)
+    let firstChunkIsALastName = false
+    if (isCommaSeparated && checkIsALastName(splitNames[0])) {
+      const lastNameChunkCount = splitNames.filter((chunk) => checkIsALastName(chunk)).length
+      firstChunkIsALastName = lastNameChunkCount * 2 >= splitNames.length
+    }
     let isEvenNum = splitNames.length % 2 === 0
 
     if (!isEvenNum && firstChunkIsALastName) {
