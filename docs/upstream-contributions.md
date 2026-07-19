@@ -44,14 +44,21 @@ so each fix gets its own branch cut from `master` (which now tracks `upstream/ma
 v2.35.1 + 6):
 
 ```
-git checkout master && git pull            # stay current with upstream
-git checkout -b contrib/<slug> master      # one branch per PR
+git fetch upstream                              # stay current with upstream
+git checkout -b contrib/<slug> upstream/master  # BASE ON upstream/master, not local master
 # ... implement + test (npm test) ...
-git push github contrib/<slug>             # push to our GitHub fork
-gh pr create -R advplyr/audiobookshelf --base master --head DanielAshley:contrib/<slug>
+git push -u fork contrib/<slug>                 # push to the real fork (see note)
+gh pr create -R advplyr/audiobookshelf --base master --head DanielAshley:contrib/<slug> --draft
 ```
 
 Rules:
+- **Branch off `upstream/master`, not local `master`.** Local `master` carries a fork-private
+  commit (`scripts/update-to-latest-release.sh`); a branch cut from it leaks that file into the
+  PR when GitHub diffs against upstream. (Hit this on #5375 — fixed by
+  `git rebase --onto upstream/master master <branch>` + force-push.)
+- **The PR head is `DanielAshley/audiobookshelf-fork`**, a real GitHub fork of advplyr (remote
+  `fork`). The other repo, `DanielAshley/audiobookshelf`, is a **private, non-fork** mirror of
+  GitLab and cannot open upstream PRs — don't push contrib branches there.
 - One logical fix per branch/PR. No `todo` commits, no fork-only files (this doc included).
 - Match upstream style; add/extend a mocha test under `test/server/` where the area has one.
 - Reference the issue number in the PR body; keep the diff minimal.
@@ -63,7 +70,7 @@ Rules:
 
 | # | Issue | What | Area | Effort | Alignment | Status |
 |---|-------|------|------|--------|-----------|--------|
-| C1 | [#5293](https://github.com/advplyr/audiobookshelf/issues/5293) | Whitespace not trimmed on Match → Update Details | Client (Vue) | XS | trim/dedup work in abmetadata | **Implemented** on `contrib/match-trim-whitespace`; needs screenshots + review before PR |
+| C1 | [#5293](https://github.com/advplyr/audiobookshelf/issues/5293) | Whitespace not trimmed on Match → Update Details | Client (Vue) | XS | trim/dedup work in abmetadata | **Draft PR [#5375](https://github.com/advplyr/audiobookshelf/pull/5375)** open; deployed + live-verified. Needs screenshot attached + mark ready |
 | C2 | [#5281](https://github.com/advplyr/audiobookshelf/issues/5281) | `/auth/refresh` unrecoverable if response lost after rotation | Server auth | S–M | maps to security audit #4 (token rotation) | Not started |
 | C3 | [#5288](https://github.com/advplyr/audiobookshelf/issues/5288) | SSRF filter rejects synthetic NAT64 IPs | Server net | S | maps to security audit #10/SSRF | Not started |
 | C4 | [#5367](https://github.com/advplyr/audiobookshelf/issues/5367) | Many comma-separated narrators grouped in pairs | Server parse | M | fork's narrator string→array shim (Gap 3b) | Not started |
@@ -172,3 +179,4 @@ migration), and missing security headers (HSTS / X-Content-Type-Options) as app-
 | 2026-07-18 | Reviewed upstream contribution rules (added section, incl. AI-content policy → no Claude commit trailers on contrib branches). C1 implemented on `contrib/match-trim-whitespace` (commit 87e78064); pending screenshots + human review before PR. |
 | 2026-07-18 | C1 behaviorally verified via Cypress component test (Chrome + xvfb); before/after screenshot captured. Remaining before PR: Daniel review + open PR with the image. |
 | 2026-07-18 | C1 deployed to the live server: fix cherry-picked onto `todo` (commit dd46ea74), image `audiobookshelf:custom-metadata-updater` rebuilt, `audiobookshelf` container recreated (abs-book-processor left running per the idle-pipeline restart choice). Verified: healthy, 6 `trim-whitespace` attrs in the served Match chunk, and a live Cypress e2e (real Audible match) asserted the deployed Title input trims `"  100th Run, Book Four  "` → `"100th Run, Book Four"` on blur. No library item was modified. Reprocess note: the parked "Rottenheart" review job's row survived but its status reconciled review→complete on ReprocessManager restart (files safe; re-trigger if a review is still wanted). |
+| 2026-07-18 | C1 draft PR opened: [advplyr/audiobookshelf#5375](https://github.com/advplyr/audiobookshelf/pull/5375). Created a real GitHub fork `DanielAshley/audiobookshelf-fork` (the existing private repo isn't a fork), pushed the branch, opened as **draft**. Rebased onto `upstream/master` to drop the leaked helper-script commit — PR is now a clean 1-file/+6−6 diff. **Still to do before marking ready:** attach the before/after screenshot to the PR description (drag `c1-match-trim-before-after.png` in) and Daniel to review/own it. |
