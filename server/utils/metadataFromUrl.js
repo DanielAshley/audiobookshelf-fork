@@ -11,7 +11,7 @@
  */
 
 const axios = require('axios')
-const ssrfFilter = require('ssrf-req-filter')
+const ssrfFilter = require('./ssrfRequestFilter')
 const Logger = require('../Logger')
 const htmlSanitizer = require('./htmlSanitizer')
 const ollama = require('./ollama')
