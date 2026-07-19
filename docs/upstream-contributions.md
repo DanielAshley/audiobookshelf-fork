@@ -70,8 +70,8 @@ Rules:
 
 | # | Issue | What | Area | Effort | Alignment | Status |
 |---|-------|------|------|--------|-----------|--------|
-| C1 | [#5293](https://github.com/advplyr/audiobookshelf/issues/5293) | Whitespace not trimmed on Match → Update Details | Client (Vue) | XS | trim/dedup work in abmetadata | **Draft PR [#5375](https://github.com/advplyr/audiobookshelf/pull/5375)** open; deployed + live-verified. Needs screenshot attached + mark ready |
-| C2 | [#5281](https://github.com/advplyr/audiobookshelf/issues/5281) | `/auth/refresh` unrecoverable if response lost after rotation | Server auth | S–M | maps to security audit #4 (token rotation) | Not started |
+| C1 | [#5293](https://github.com/advplyr/audiobookshelf/issues/5293) | Whitespace not trimmed on Match → Update Details | Client (Vue) | XS | trim/dedup work in abmetadata | **Blocked upstream** — draft PR [#5375](https://github.com/advplyr/audiobookshelf/pull/5375); maintainer froze all frontend PRs (Vue2→React rewrite). Deployed + live-verified on our server. Left open for reference |
+| C2 | [#5281](https://github.com/advplyr/audiobookshelf/issues/5281) | `/auth/refresh` unrecoverable if response lost after rotation | Server auth | S–M | maps to security audit #4 (token rotation) | **Implemented** on `contrib/refresh-grace-period` (commit 95af4812), 349 tests pass. Pending: PR (+ optional live deploy) |
 | C3 | [#5288](https://github.com/advplyr/audiobookshelf/issues/5288) | SSRF filter rejects synthetic NAT64 IPs | Server net | S | maps to security audit #10/SSRF | Not started |
 | C4 | [#5367](https://github.com/advplyr/audiobookshelf/issues/5367) | Many comma-separated narrators grouped in pairs | Server parse | M | fork's narrator string→array shim (Gap 3b) | Not started |
 | C5 | [#5346](https://github.com/advplyr/audiobookshelf/issues/5346) | Quick Match ranks non-English translations above English | Server match | M | fork wrote `isEnglishEdition` / English scoring | Not started |
@@ -84,6 +84,11 @@ Effort: XS<S<M<L. Bug fixes merge far more readily upstream than enhancements, s
 ---
 
 ## Recommended first three
+
+> **Update 2026-07-18:** the maintainer closed the door on **all frontend PRs** for now — the
+> client is being rewritten Vue2→React, so C1 (and any other client-only fix) won't be merged
+> regardless of quality. **Backend items are the path forward.** C1's draft PR is left open for
+> reference; our fix is already deployed on the home server.
 
 Do these in order — each is a self-contained PR, and they escalate in surface area so we
 learn the upstream review cadence on the safest change first.
@@ -180,3 +185,5 @@ migration), and missing security headers (HSTS / X-Content-Type-Options) as app-
 | 2026-07-18 | C1 behaviorally verified via Cypress component test (Chrome + xvfb); before/after screenshot captured. Remaining before PR: Daniel review + open PR with the image. |
 | 2026-07-18 | C1 deployed to the live server: fix cherry-picked onto `todo` (commit dd46ea74), image `audiobookshelf:custom-metadata-updater` rebuilt, `audiobookshelf` container recreated (abs-book-processor left running per the idle-pipeline restart choice). Verified: healthy, 6 `trim-whitespace` attrs in the served Match chunk, and a live Cypress e2e (real Audible match) asserted the deployed Title input trims `"  100th Run, Book Four  "` → `"100th Run, Book Four"` on blur. No library item was modified. Reprocess note: the parked "Rottenheart" review job's row survived but its status reconciled review→complete on ReprocessManager restart (files safe; re-trigger if a review is still wanted). |
 | 2026-07-18 | C1 draft PR opened: [advplyr/audiobookshelf#5375](https://github.com/advplyr/audiobookshelf/pull/5375). Created a real GitHub fork `DanielAshley/audiobookshelf-fork` (the existing private repo isn't a fork), pushed the branch, opened as **draft**. Rebased onto `upstream/master` to drop the leaked helper-script commit — PR is now a clean 1-file/+6−6 diff. **Still to do before marking ready:** attach the before/after screenshot to the PR description (drag `c1-match-trim-before-after.png` in) and Daniel to review/own it. |
+| 2026-07-18 | Maintainer (nichwall) commented on #5375: **no frontend PRs reviewed/merged** during the Vue2→React rewrite. C1 left open for reference; pivoted to backend. |
+| 2026-07-18 | C2 (#5281) implemented on `contrib/refresh-grace-period` (off `upstream/master`, commit 95af4812): made the refresh-token grace period configurable via `REFRESH_TOKEN_GRACE_PERIOD` (seconds), default raised 60s → 10 min, following the existing `REFRESH_TOKEN_EXPIRY` env pattern. Added `test/server/auth/TokenManager.test.js` (4 tests; also had to require `Database` before `TokenManager` to dodge a pre-existing require cycle). Full suite green (349 passing). Chosen scope per discussion: configurable + longer default, not the contested invalidate-on-use/opaque-token redesign. Pending: open PR (+ optional live deploy). |
