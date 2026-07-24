@@ -106,10 +106,14 @@ services:
       # Audio conversion (m4b-tool / ffmpeg bundled in the image)
       USE_LOCAL_CONVERSION: "true"
       CPU_CORES: "3"
-      # LLM / AI — local Ollama box on the LAN (use a model actually installed there)
+      # LLM / AI — local Ollama box on the LAN via windows-ollama-queue
+      # (use a model actually installed on the RTX 5080 box)
       LLM_PRIMARY_PROVIDER: "ollama"
       LLM_FALLBACK_PROVIDER: "none"
       OLLAMA_BASE_URL: "http://192.168.0.198:11434"
+      OLLAMA_QUEUE_URL: "http://192.168.0.198:8080"
+      OLLAMA_QUEUE_CLIENT_ID: "abs-book-processor"
+      OLLAMA_QUEUE_PRIORITY: "0"
       OLLAMA_MODEL: "qwen3.5:9b"
       # Whisper — bundled faster-whisper (empty WHISPER_URL → use the local library)
       WHISPER_MODEL: "medium"
