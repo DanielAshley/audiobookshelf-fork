@@ -31,7 +31,7 @@ services:
     volumes:
       # === Library Media ===
       # Change the left side (host paths) to match your actual media locations
-      - /mnt/hdd3/test/website/audiobooks:/audiobooks
+      - /mnt/hdd3/audiobooks/library:/audiobooks
       - ./podcasts:/podcasts
 
       # === Application Data (IMPORTANT) ===
@@ -139,7 +139,7 @@ services:
       # faster-whisper 'medium' model downloads once and survives recreation (T11.11)
       - ./book-processor-state:/app/state
       # Read-only access to the ABS library (source of the book being reprocessed)
-      - /mnt/hdd3/test/website/audiobooks:/abs-library:ro
+      - /mnt/hdd3/audiobooks/library:/abs-library:ro
     healthcheck:
       test: ["CMD", "python3", "-c", "import audiobook_pipeline.config as c; print('ok')"]
       interval: 30s
