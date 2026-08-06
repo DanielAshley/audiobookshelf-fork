@@ -43,7 +43,7 @@ services:
       # Shared with the abs-book-processor service: ABS stages a book into
       # /book-processor-handoff/new and reads the corrected result from
       # /book-processor-handoff/complete. See docs/reprocess-pipeline.md.
-      - ./book-processor-handoff:/book-processor-handoff
+      - /mnt/hdd3/audiobooks/abs-handoff:/book-processor-handoff
 
     restart: unless-stopped
 
@@ -124,17 +124,17 @@ services:
       AUDIOBOOKS_DB_PATH: "/app/.auto-m4b-work/audiobooks.db"
     volumes:
       # Pipeline work dirs on the shared handoff volume (AUDIOBOOK_BASE=/app)
-      - ./book-processor-handoff/new:/app/new
-      - ./book-processor-handoff/complete:/app/complete
-      - ./book-processor-handoff/review:/app/review
-      - ./book-processor-handoff/fix:/app/fix
-      - ./book-processor-handoff/convert:/app/convert
-      - ./book-processor-handoff/processed:/app/processed
-      - ./book-processor-handoff/non-english:/app/non-english
-      - ./book-processor-handoff/backup:/app/backup
-      - ./book-processor-handoff/trash:/app/trash
-      - ./book-processor-handoff/.auto-m4b-work:/app/.auto-m4b-work
-      - ./book-processor-handoff/audiobooks.log:/app/audiobooks.log
+      - /mnt/hdd3/audiobooks/abs-handoff/new:/app/new
+      - /mnt/hdd3/audiobooks/abs-handoff/complete:/app/complete
+      - /mnt/hdd3/audiobooks/abs-handoff/review:/app/review
+      - /mnt/hdd3/audiobooks/abs-handoff/fix:/app/fix
+      - /mnt/hdd3/audiobooks/abs-handoff/convert:/app/convert
+      - /mnt/hdd3/audiobooks/abs-handoff/processed:/app/processed
+      - /mnt/hdd3/audiobooks/abs-handoff/non-english:/app/non-english
+      - /mnt/hdd3/audiobooks/abs-handoff/backup:/app/backup
+      - /mnt/hdd3/audiobooks/abs-handoff/trash:/app/trash
+      - /mnt/hdd3/audiobooks/abs-handoff/.auto-m4b-work:/app/.auto-m4b-work
+      - /mnt/hdd3/audiobooks/abs-handoff/audiobooks.log:/app/audiobooks.log
       # Persist the Whisper/HF model cache (HF_HOME=/app/state/.cache) so the
       # faster-whisper 'medium' model downloads once and survives recreation (T11.11)
       - ./book-processor-state:/app/state
