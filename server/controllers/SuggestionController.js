@@ -21,7 +21,24 @@ const { normalizeTitleKey, normalizeAsin, resolveSeriesGap, validateLlmPurchase 
  * to the deterministic order when Ollama is unavailable.
  */
 class SuggestionController {
-  constructor() {}
+  constructor() {
+    this._refreshStatus = { status: 'idle', startedAt: null }
+  }
+
+  /**
+   * Generate both next-book and purchase suggestions for a user.
+   * Used by both manual refresh (HTTP) and background cron.
+   * @param {import('../models/User')} user
+   * @returns {Promise<{nextBook: Suggestion[], purchase: Suggestion[]}>}
+   */
+  async refreshBothForUser(user) {
+    const [nextBook, purchase] = await Promise.all([
+      this.generateNextBookSuggestions(user),
+      this.generatePurchaseSuggestions(user)
+    ])
+    Logger.info(`[SuggestionController] Refresh complete for "${user.username}": ${nextBook.length} next-book, ${purchase.length} purchase suggestion(s)`)
+    return { nextBook, purchase }
+  }
 
   /**
    * Middleware: require logged-in user.
@@ -32,9 +49,23 @@ class SuggestionController {
   }
 
   /**
+   * Private helper to read cached suggestions for a user.
+   * @param {import('../models/User')} user
+   * @returns {Promise<{nextBook: Suggestion[], purchase: Suggestion[]}>}
+   */
+  async _readCachedSuggestions(user) {
+    const rows = await Database.suggestionModel.findAll({
+      where: { userId: user.id },
+      order: [['score', 'DESC'], ['generatedAt', 'DESC']]
+    })
+    const nextBook = rows.filter((r) => r.type === 'next-book').map((r) => r.toJSON())
+    const purchase = rows.filter((r) => r.type === 'purchase').map((r) => r.toJSON())
+    return { nextBook, purchase }
+  }
+
+  /**
    * POST /api/suggestions/refresh
-   * (Re)generate and cache next-book suggestions for the current user.
-   * Returns the new suggestion list.
+   * Start a non-blocking suggestion refresh. Returns immediately with current cache.
    *
    * @param {import('express').Request} req
    * @param {import('express').Response} res
@@ -48,20 +79,30 @@ class SuggestionController {
     }
 
     Logger.info(`[SuggestionController] Manual suggestion refresh requested by "${user.username}"`)
+
     try {
-      const [nextBook, purchase] = await Promise.all([
-        this.generateNextBookSuggestions(user),
-        this.generatePurchaseSuggestions(user)
-      ])
-      Logger.info(`[SuggestionController] Refresh complete for "${user.username}": ${nextBook.length} next-book, ${purchase.length} purchase suggestion(s)`)
-      res.json({
-        nextBook: nextBook.map((s) => s.toJSON()),
-        purchase: purchase.map((s) => s.toJSON())
-      })
+      const currentCache = await this._readCachedSuggestions(user)
+
+      if (this._refreshStatus.status === 'running') {
+        return res.status(202).json({ status: 'already-running', ...currentCache })
+      }
+
+      this._refreshStatus = { status: 'running', startedAt: Date.now() }
+      res.status(202).json({ status: 'started', ...currentCache })
     } catch (error) {
       Logger.error(`[SuggestionController] refreshSuggestions failed for user "${user.username}":`, error)
-      res.status(500).json({ error: 'Failed to generate suggestions' })
+      return res.status(500).json({ error: 'Failed to read cached suggestions' })
     }
+
+    setImmediate(async () => {
+      try {
+        await this.refreshBothForUser(user)
+        this._refreshStatus = { status: 'idle', startedAt: null }
+      } catch (error) {
+        Logger.error(`[SuggestionController] Background refresh failed for user "${user.username}":`, error)
+        this._refreshStatus = { status: 'failed', startedAt: this._refreshStatus.startedAt }
+      }
+    })
   }
 
   /**
@@ -74,12 +115,7 @@ class SuggestionController {
   async getSuggestions(req, res) {
     const user = req.user
     try {
-      const rows = await Database.suggestionModel.findAll({
-        where: { userId: user.id },
-        order: [['score', 'DESC'], ['generatedAt', 'DESC']]
-      })
-      const nextBook = rows.filter((r) => r.type === 'next-book').map((r) => r.toJSON())
-      const purchase = rows.filter((r) => r.type === 'purchase').map((r) => r.toJSON())
+      const { nextBook, purchase } = await this._readCachedSuggestions(user)
       res.json({ nextBook, purchase })
     } catch (error) {
       Logger.error(`[SuggestionController] getSuggestions failed for user "${user.username}":`, error)
@@ -131,6 +167,17 @@ class SuggestionController {
       Logger.error(`[SuggestionController] postSuggestionFeedback failed for user "${user.username}":`, error)
       res.status(500).json({ error: 'Failed to record feedback' })
     }
+  }
+
+  /**
+   * GET /api/suggestions/status
+   * Return the current refresh background job status.
+   *
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   */
+  async getRefreshStatus(req, res) {
+    res.json({ status: this._refreshStatus.status, startedAt: this._refreshStatus.startedAt })
   }
 
   /**

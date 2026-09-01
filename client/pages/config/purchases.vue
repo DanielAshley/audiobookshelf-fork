@@ -59,7 +59,10 @@
 </template>
 
 <script>
+import suggestionRefreshPolling from '@/mixins/suggestionRefreshPolling'
+
 export default {
+  mixins: [suggestionRefreshPolling],
   data() {
     return {
       purchases: [],
@@ -82,11 +85,18 @@ export default {
       this.loaded = true
     },
     async refresh() {
+      // Kick the background suggestions pipeline and poll for completion rather than
+      // blocking on the Ollama run; the list keeps showing the last cache until then.
       this.refreshing = true
       try {
-        await this.$axios.$post('/api/suggestions/refresh').catch((err) => {
+        const res = await this.$axios.$post('/api/suggestions/refresh').catch((err) => {
           this.$toast.error(err.response?.data?.error || 'Failed to refresh suggestions')
+          return null
         })
+        if (res) {
+          this.$toast.success(this.$getString('MessageAISuggestionsRefreshStarted'))
+          await this.waitForSuggestionRefresh()
+        }
         await this.load()
       } finally {
         this.refreshing = false

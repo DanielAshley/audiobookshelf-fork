@@ -363,6 +363,7 @@ class ApiRouter {
     this.router.post('/suggestions/refresh', SuggestionController.middleware.bind(this), SuggestionController.refreshSuggestions.bind(SuggestionController))
     this.router.get('/suggestions', SuggestionController.middleware.bind(this), SuggestionController.getSuggestions.bind(SuggestionController))
     this.router.post('/suggestions/feedback', SuggestionController.middleware.bind(this), SuggestionController.postSuggestionFeedback.bind(SuggestionController))
+    this.router.get('/suggestions/status', SuggestionController.middleware.bind(this), SuggestionController.getRefreshStatus.bind(SuggestionController))
     this.router.get('/ollama/models', SuggestionController.middleware.bind(this), SuggestionController.getOllamaModels.bind(SuggestionController))
     this.router.get('/suggestions/snapshot', SuggestionController.middleware.bind(this), SuggestionController.getSuggestionSnapshot.bind(SuggestionController))
     this.router.post('/suggestions/import', SuggestionController.middleware.bind(this), SuggestionController.importSuggestions.bind(SuggestionController))

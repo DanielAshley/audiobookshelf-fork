@@ -96,7 +96,7 @@ class CronManager {
       const users = await Database.userModel.findAll({ where: { isActive: true } })
       for (const user of users) {
         try {
-          await SuggestionController.generateNextBookSuggestions(user)
+          await SuggestionController.refreshBothForUser(user)
           Logger.debug(`[CronManager] Suggestion refresh complete for user "${user.username}"`)
         } catch (err) {
           Logger.error(`[CronManager] Suggestion refresh failed for user "${user.username}":`, err)
