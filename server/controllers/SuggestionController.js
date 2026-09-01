@@ -2,7 +2,7 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const { isBuiltinMetadataUpdaterDisabled } = require('../utils/metadataUpdaterConfig')
 const { promptJSON, isReachable, getConfig, listModels } = require('../utils/ollama')
-const { scoreAllCandidates } = require('../utils/suggestionScorer')
+const { scoreAllCandidates, applyDiversityCap } = require('../utils/suggestionScorer')
 const { detectGaps } = require('../utils/seriesGapDetector')
 const { normalizeTitleKey, normalizeAsin, resolveSeriesGap, validateLlmPurchase } = require('../utils/purchaseSuggestionResolver')
 
@@ -128,10 +128,9 @@ class SuggestionController {
       return []
     }
 
-    // ── Phase 2: Ollama re-rank top candidates ────────────────────────────────
-    const TOP_N = 20
-    const top = candidates.slice(0, TOP_N)
-    const ranked = await this.ollamaRerank(user, top)
+    // ── Phase 2: diversity cap, then Ollama re-rank capped candidates ────────
+    const cappedList = applyDiversityCap(candidates)
+    const ranked = await this.ollamaRerank(user, cappedList)
 
     // ── Persist ───────────────────────────────────────────────────────────────
     const rows = ranked.map((c) => ({

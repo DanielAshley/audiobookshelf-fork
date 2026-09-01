@@ -7,7 +7,8 @@ const {
   computeProgress,
   scoreAuthorBackCatalog,
   scoreGenreNeighbors,
-  scoreAllCandidates
+  scoreAllCandidates,
+  applyDiversityCap
 } = require('../../../server/utils/suggestionScorer')
 
 // Fixed clock so "recently active" / "new book" windows are deterministic.
@@ -286,6 +287,174 @@ describe('suggestionScorer', () => {
       expect(b2).to.have.lengthOf(1)
       expect(b2[0].signals).to.include('series-next(+0.80)')
       expect(b2[0].signals.some((s) => s.startsWith('genre-neighbor'))).to.equal(false)
+    })
+  })
+
+  describe('applyDiversityCap', () => {
+    // Helper to create ScoredCandidate objects
+    function candidate(overrides = {}) {
+      return {
+        libraryItemId: 'li-' + Math.random().toString(36).slice(2, 11),
+        bookId: 'b-' + Math.random().toString(36).slice(2, 11),
+        title: 'Test Book',
+        author: 'Author',
+        seriesName: 'Series',
+        seriesSequence: '1',
+        score: 0.5,
+        signals: [],
+        rationale: null,
+        ...overrides
+      }
+    }
+
+    it('limits candidates per series (maxPerSeries=2 by default)', () => {
+      // 10 candidates in dominant series, 12 from other series/authors
+      // → first pass should yield 2 + 12 = 14, capped at limit 12,
+      //   so no fill-from-skipped needed; dominant should be at most 2
+      const ranked = []
+      for (let i = 0; i < 10; i++) {
+        ranked.push(candidate({
+          score: 0.9 - i * 0.045,
+          libraryItemId: 'li-dom-' + i,
+          bookId: 'b-dom-' + i,
+          author: 'DominantAuthor',
+          seriesName: 'DominantSeries'
+        }))
+      }
+      for (let i = 0; i < 12; i++) {
+        ranked.push(candidate({
+          score: 0.4 - i * 0.02,
+          libraryItemId: 'li-other-' + i,
+          bookId: 'b-other-' + i,
+          author: 'Author' + i,
+          seriesName: 'Series' + i
+        }))
+      }
+
+      const result = applyDiversityCap(ranked)
+
+      // At most 2 from dominant series
+      const dominantCount = result.filter(c => c.seriesName === 'DominantSeries').length
+      expect(dominantCount).to.be.at.most(2)
+
+      // Total should be 12 (limit)
+      expect(result.length).to.equal(12)
+    })
+
+    it('fills from skipped for single-series library (single-series fallback)', () => {
+      // 15 candidates all same series, same author
+      const ranked = []
+      for (let i = 0; i < 15; i++) {
+        ranked.push(candidate({
+          score: 0.9 - i * 0.04,
+          libraryItemId: 'li-single-' + i,
+          bookId: 'b-single-' + i,
+          author: 'SingleAuthor',
+          seriesName: 'SingleSeries'
+        }))
+      }
+
+      const result = applyDiversityCap(ranked)
+
+      // Cap alone would keep only 2, but fill-from-skipped should bring to limit (12)
+      expect(result.length).to.equal(12)
+
+      // All should be from the same series (fill-from-skipped ignores caps)
+      const singleSeriesCount = result.filter(c => c.seriesName === 'SingleSeries').length
+      expect(singleSeriesCount).to.equal(12)
+    })
+
+    it('limits candidates per author when seriesName is null (author-only case)', () => {
+      // 6 candidates no series, same author; 12 from other authors → enough to fill limit
+      const ranked = []
+      for (let i = 0; i < 6; i++) {
+        ranked.push(candidate({
+          score: 0.9 - i * 0.1,
+          libraryItemId: 'li-no-series-' + i,
+          bookId: 'b-no-series-' + i,
+          author: 'SameAuthor',
+          seriesName: null
+        }))
+      }
+      for (let i = 0; i < 12; i++) {
+        ranked.push(candidate({
+          score: 0.3 - i * 0.02,
+          libraryItemId: 'li-other-auth-' + i,
+          bookId: 'b-other-auth-' + i,
+          author: 'OtherAuthor' + i,
+          seriesName: null
+        }))
+      }
+
+      const result = applyDiversityCap(ranked)
+
+      // At most 3 from SameAuthor (maxPerAuthor=3)
+      const sameAuthorCount = result.filter(c => c.author === 'SameAuthor').length
+      expect(sameAuthorCount).to.be.at.most(3)
+
+      // Other authors present
+      const otherAuthors = new Set(result.filter(c => c.author !== 'SameAuthor').map(c => c.author))
+      expect(otherAuthors.size).to.be.at.least(1)
+    })
+
+    it('respects custom maxPerSeries, maxPerAuthor, and limit options', () => {
+      // 6 from SeriesA, 6 from SeriesB (distinct authors) → first pass
+      // with maxPerSeries=3, maxPerAuthor=1, limit=5 should fill from
+      // other authors/series until capped, without fill-from-skipped
+      const ranked = []
+      for (let i = 0; i < 6; i++) {
+        ranked.push(candidate({
+          score: 0.9 - i * 0.1,
+          libraryItemId: 'li-A-' + i,
+          bookId: 'b-A-' + i,
+          author: 'AuthorA' + i,
+          seriesName: 'SeriesA'
+        }))
+      }
+      for (let i = 0; i < 6; i++) {
+        ranked.push(candidate({
+          score: 0.4 - i * 0.05,
+          libraryItemId: 'li-B-' + i,
+          bookId: 'b-B-' + i,
+          author: 'AuthorB' + i,
+          seriesName: 'SeriesB'
+        }))
+      }
+
+      const result = applyDiversityCap(ranked, {
+        maxPerSeries: 3,
+        maxPerAuthor: 1,
+        limit: 5
+      })
+
+      // limit=5, 12 distinct authors so first pass yields 5, no fill needed
+      expect(result.length).to.equal(5)
+
+      // Only 1 per author allowed
+      const authorCounts = {}
+      for (const c of result) {
+        authorCounts[c.author] = (authorCounts[c.author] || 0) + 1
+      }
+      for (const [author, count] of Object.entries(authorCounts)) {
+        expect(count).to.be.at.most(1)
+      }
+
+      // At most 3 from any series
+      const seriesACount = result.filter(c => c.seriesName === 'SeriesA').length
+      const seriesBCount = result.filter(c => c.seriesName === 'SeriesB').length
+      expect(seriesACount).to.be.at.most(3)
+      expect(seriesBCount).to.be.at.most(3)
+    })
+
+    it('does not mutate the input array', () => {
+      const ranked = [
+        candidate({ score: 0.9, libraryItemId: 'li-1', author: 'A', seriesName: 'S1' }),
+        candidate({ score: 0.8, libraryItemId: 'li-2', author: 'B', seriesName: 'S2' })
+      ]
+      const snapshot = ranked.map(c => ({ ...c }))
+      applyDiversityCap(ranked)
+      expect(ranked).to.deep.equal(snapshot)
+      expect(ranked.length).to.equal(2)
     })
   })
 })

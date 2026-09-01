@@ -441,11 +441,74 @@ function computeProgress(mp, book) {
   return 0
 }
 
+/**
+ * Apply diversity cap to ranked candidates to prevent dominance by single series/author.
+ * Stable single pass, then fill-from-skipped for single-series libraries.
+ *
+ * @param {ScoredCandidate[]} ranked - Array of scored candidates sorted by score DESC
+ * @param {Object} opts - Options
+ * @param {number} [opts.maxPerSeries=2] - Max candidates per series
+ * @param {number} [opts.maxPerAuthor=3] - Max candidates per author
+ * @param {number} [opts.limit=12] - Max total candidates to return
+ * @returns {ScoredCandidate[]} - Filtered candidates (new array, input not mutated)
+ */
+function applyDiversityCap(ranked, { maxPerSeries = 2, maxPerAuthor = 3, limit = 12 } = {}) {
+    const kept = [];
+    const skipped = [];
+    const seriesCounts = {};
+    const authorCounts = {};
+
+    // Walk ranked in order (already score DESC)
+    for (const candidate of ranked) {
+        // Stop if we've reached the limit
+        if (kept.length >= limit) break;
+
+        const seriesName = candidate.seriesName;
+        const author = candidate.author;
+
+        // Check series cap (skip check if seriesName is falsy)
+        const seriesCount = seriesName ? (seriesCounts[seriesName] || 0) : 0;
+        const seriesOK = !seriesName || seriesCount < maxPerSeries;
+
+        // Check author cap (skip check if author is falsy)
+        const authorCount = author ? (authorCounts[author] || 0) : 0;
+        const authorOK = !author || authorCount < maxPerAuthor;
+
+        // Keep if both caps are satisfied
+        if (seriesOK && authorOK) {
+            kept.push(candidate);
+            if (seriesName) seriesCounts[seriesName] = seriesCount + 1;
+            if (author) authorCounts[author] = authorCount + 1;
+        } else {
+            skipped.push(candidate);
+        }
+    }
+
+    // If we haven't filled the limit and we have skipped items, fill from skipped
+    if (kept.length < limit && skipped.length > 0) {
+        const needed = limit - kept.length;
+        for (let i = 0; i < needed && i < skipped.length; i++) {
+            kept.push(skipped[i]);
+        }
+    }
+
+    // Log via existing Logger or console.log
+    const logMsg = '[suggestionScorer] applyDiversityCap: kept=' + kept.length + ' skipped=' + skipped.length + ' limit=' + limit;
+    if (typeof Logger !== 'undefined') {
+        Logger.debug(logMsg);
+    } else {
+        console.log(logMsg);
+    }
+
+    return kept;
+}
+
 module.exports = {
   scoreSeries,
   scoreAllSeries,
   computeProgress,
   scoreAuthorBackCatalog,
   scoreGenreNeighbors,
-  scoreAllCandidates
+  scoreAllCandidates,
+  applyDiversityCap
 }
