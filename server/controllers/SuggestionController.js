@@ -2,7 +2,7 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const { isBuiltinMetadataUpdaterDisabled } = require('../utils/metadataUpdaterConfig')
 const { promptJSON, isReachable, getConfig, listModels } = require('../utils/ollama')
-const { scoreAllSeries } = require('../utils/suggestionScorer')
+const { scoreAllCandidates } = require('../utils/suggestionScorer')
 const { detectGaps } = require('../utils/seriesGapDetector')
 const { normalizeTitleKey, normalizeAsin, resolveSeriesGap, validateLlmPurchase } = require('../utils/purchaseSuggestionResolver')
 
@@ -187,7 +187,7 @@ class SuggestionController {
       ]
     })
 
-    // Build series list in the shape scoreAllSeries() expects
+    // Build series list in the shape scoreAllCandidates() expects
     const seriesMap = {}
     for (const li of libraryItems) {
       // LibraryItem's afterFind hook moves `book` onto `media` and deletes `book`, so read li.media
@@ -213,8 +213,36 @@ class SuggestionController {
       }
     }
 
-    const candidates = scoreAllSeries(Object.values(seriesMap), progressByBookId)
-    Logger.info(`[SuggestionController] scoreCandidates: ${libraryItems.length} book item(s), ${Object.keys(seriesMap).length} series with data, ${Object.keys(progressByBookId).length} progress row(s) → ${candidates.length} candidate(s)`)
+    // Flat owned-book list (standalones included) for author/genre scoring.
+    const libraryBooks = []
+    for (const li of libraryItems) {
+      const book = li.media
+      if (!book) continue
+      const authors = (book.authors || []).map((a) => a.name).filter(Boolean)
+      libraryBooks.push({
+        libraryItemId: li.id,
+        book: {
+          id: book.id,
+          title: book.title,
+          author: authors.join(', ') || null,
+          seriesName: (book.series || []).map((s) => s.name).filter(Boolean).join(', ') || null,
+          seriesSequence: null,
+          duration: book.duration,
+          addedAt: li.createdAt ? new Date(li.createdAt).getTime() : null,
+          genres: book.genres || []
+        }
+      })
+    }
+
+    const candidates = scoreAllCandidates({
+      seriesLists: Object.values(seriesMap),
+      libraryBooks,
+      progressByBookId
+    })
+    const nSeries = candidates.filter((c) => (c.signals || []).some((s) => s.startsWith('series-next'))).length
+    const nAuthor = candidates.filter((c) => (c.signals || []).some((s) => s.startsWith('author-back-catalog'))).length
+    const nGenre = candidates.filter((c) => (c.signals || []).some((s) => s.startsWith('genre-neighbor'))).length
+    Logger.info(`[SuggestionController] scoreCandidates: ${libraryItems.length} book item(s), ${Object.keys(seriesMap).length} series with data, ${Object.keys(progressByBookId).length} progress row(s) → series=${nSeries} author=${nAuthor} genre=${nGenre} merged=${candidates.length}`)
     return candidates
   }
 
