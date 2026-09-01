@@ -441,11 +441,65 @@ function computeProgress(mp, book) {
   return 0
 }
 
+/**
+ * Apply diversity cap to ranked candidates to prevent dominance by single series/author.
+ * Stable single pass, then fill-from-skipped for single-series libraries.
+ *
+ * @param {ScoredCandidate[]} ranked          — candidates already sorted by score DESC
+ * @param {object}            [opts]
+ * @param {number}            [opts.maxPerSeries=2]  — max kept candidates per series
+ * @param {number}            [opts.maxPerAuthor=3]  — max kept candidates per author
+ * @param {number}            [opts.limit=12]        — max total candidates returned
+ * @returns {ScoredCandidate[]} — new array (input not mutated)
+ */
+function applyDiversityCap(ranked, { maxPerSeries = 2, maxPerAuthor = 3, limit = 12 } = {}) {
+  const kept = []
+  const skipped = []
+  const seriesCounts = {}
+  const authorCounts = {}
+
+  // Walk ranked in order (already score DESC)
+  for (const candidate of ranked) {
+    if (kept.length >= limit) break
+
+    const seriesName = candidate.seriesName
+    const author = candidate.author
+
+    // Skip the series/author check entirely when the field is falsy
+    const seriesCount = seriesName ? seriesCounts[seriesName] || 0 : 0
+    const seriesOK = !seriesName || seriesCount < maxPerSeries
+
+    const authorCount = author ? authorCounts[author] || 0 : 0
+    const authorOK = !author || authorCount < maxPerAuthor
+
+    if (seriesOK && authorOK) {
+      kept.push(candidate)
+      if (seriesName) seriesCounts[seriesName] = seriesCount + 1
+      if (author) authorCounts[author] = authorCount + 1
+    } else {
+      skipped.push(candidate)
+    }
+  }
+
+  // Single-series library fallback: fill remaining slots from skipped, ignoring caps
+  if (kept.length < limit && skipped.length > 0) {
+    const needed = limit - kept.length
+    for (let i = 0; i < needed && i < skipped.length; i++) {
+      kept.push(skipped[i])
+    }
+  }
+
+  console.log(`[suggestionScorer] applyDiversityCap: kept=${kept.length} skipped=${skipped.length} limit=${limit}`)
+
+  return kept
+}
+
 module.exports = {
   scoreSeries,
   scoreAllSeries,
   computeProgress,
   scoreAuthorBackCatalog,
   scoreGenreNeighbors,
-  scoreAllCandidates
+  scoreAllCandidates,
+  applyDiversityCap
 }
