@@ -80,14 +80,19 @@ class SuggestionController {
 
     Logger.info(`[SuggestionController] Manual suggestion refresh requested by "${user.username}"`)
 
-    const currentCache = await this._readCachedSuggestions(user)
+    try {
+      const currentCache = await this._readCachedSuggestions(user)
 
-    if (this._refreshStatus.status === 'running') {
-      return res.status(202).json({ status: 'already-running', ...currentCache })
+      if (this._refreshStatus.status === 'running') {
+        return res.status(202).json({ status: 'already-running', ...currentCache })
+      }
+
+      this._refreshStatus = { status: 'running', startedAt: Date.now() }
+      res.status(202).json({ status: 'started', ...currentCache })
+    } catch (error) {
+      Logger.error(`[SuggestionController] refreshSuggestions failed for user "${user.username}":`, error)
+      return res.status(500).json({ error: 'Failed to read cached suggestions' })
     }
-
-    this._refreshStatus = { status: 'running', startedAt: Date.now() }
-    res.status(202).json({ status: 'started', ...currentCache })
 
     setImmediate(async () => {
       try {
