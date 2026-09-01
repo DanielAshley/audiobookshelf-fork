@@ -680,6 +680,304 @@ class SuggestionController {
     // Strip internal sort key before returning
     return annotated.map(({ _ollamaRank, ...rest }) => rest)
   }
+
+  /**
+   * GET /api/suggestions/snapshot
+   * Build a snapshot of the user's library state for the Hermes worker.
+   * Admin only — the worker authenticates via an API key bound to an admin user.
+   *
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   */
+  async getSuggestionSnapshot(req, res) {
+    if (!req.user?.isAdminOrUp) return res.sendStatus(403)
+
+    const targetUserId = req.query.userId || req.user.id
+    let user
+    if (req.query.userId) {
+      user = await Database.userModel.getUserById(targetUserId)
+      if (!user) return res.status(404).json({ error: 'User not found' })
+    } else {
+      user = req.user
+    }
+
+    try {
+      const snapshot = await this._buildSnapshot(user)
+      res.json(snapshot)
+    } catch (error) {
+      Logger.error('[SuggestionController] getSuggestionSnapshot failed:', error)
+      res.status(500).json({ error: 'Failed to build snapshot' })
+    }
+  }
+
+  /**
+   * Build the snapshot object for a given user.
+   * @param {import('../models/User')} user
+   * @returns {Promise<object>}
+   */
+  async _buildSnapshot(user) {
+    // ── Load all library items with book data (same query shape as scoreCandidates) ────
+    const libraryItems = await Database.libraryItemModel.findAll({
+      where: { mediaType: 'book' },
+      include: [
+        {
+          model: Database.bookModel,
+          include: [{ model: Database.seriesModel }, { model: Database.authorModel }]
+        }
+      ]
+    })
+
+    // Build owned[] (cap 2000)
+    const owned = []
+    const bookIdToLibraryItemId = new Map()
+    for (const li of libraryItems.slice(0, 2000)) {
+      const book = li.media
+      if (!book) continue
+      const authors = (book.authors || []).map((a) => a.name).filter(Boolean)
+      const narrators = book.narrators || []
+      const series = (book.series || []).map((s) => ({
+        name: s.name,
+        sequence: s.bookSeries?.sequence || null
+      }))
+      const genres = book.genres || []
+      const key = normalizeTitleKey(book.title)
+      const asin = normalizeAsin(book.asin)
+      owned.push({
+        libraryItemId: li.id,
+        bookId: book.id,
+        title: book.title,
+        titleKey: key,
+        author: authors[0] || null,
+        authors,
+        narrators,
+        series,
+        genres,
+        asin,
+        addedAt: li.createdAt ? new Date(li.createdAt).toISOString() : null,
+        duration: book.duration || 0
+      })
+      bookIdToLibraryItemId.set(book.id, li.id)
+    }
+
+    // ── Load progress for owned books (only rows with isFinished OR currentTime > 0) ───
+    const allProgress = await Database.mediaProgressModel.findAll({ where: { userId: user.id } })
+    const progress = []
+    const finishedBookIds = new Set()
+    for (const mp of allProgress) {
+      if (mp.isFinished || (mp.currentTime && mp.currentTime > 0)) {
+        const libraryItemId = bookIdToLibraryItemId.get(mp.mediaItemId)
+        if (libraryItemId) {
+          progress.push({
+            bookId: mp.mediaItemId,
+            libraryItemId,
+            isFinished: !!mp.isFinished,
+            progress: mp.extraData?.progress ?? 0,
+            currentTime: mp.currentTime || 0,
+            updatedAt: mp.updatedAt ? new Date(mp.updatedAt).toISOString() : null
+          })
+          if (mp.isFinished) finishedBookIds.add(mp.mediaItemId)
+        }
+      }
+    }
+
+    // ── Series gaps (cap 30) ─────────────────────────────────────────────────────────
+    const seriesGaps = (await this.detectSeriesGaps(user)).slice(0, 30).map((gap) => ({
+      seriesName: gap.seriesName,
+      lastBookTitle: gap.lastBookTitle,
+      nextSequence: gap.nextSequence,
+      author: gap.author
+    }))
+
+    // ── Deterministic next-book candidates (cap 30) ──────────────────────────────────
+    const candidates = await this.scoreCandidates(user)
+    const deterministicNextBook = candidates.slice(0, 30).map((c) => ({
+      libraryItemId: c.libraryItemId,
+      title: c.title,
+      author: c.author,
+      seriesName: c.seriesName,
+      seriesSequence: c.seriesSequence,
+      score: c.score
+    }))
+
+    // ── Suppressions from suggestionFeedbackModel ────────────────────────────────────
+    const feedbackRows = await Database.suggestionFeedbackModel.findAll({ where: { userId: user.id } })
+    const suppressions = feedbackRows.map((row) => ({
+      action: row.action,
+      libraryItemId: row.libraryItemId || null,
+      asin: row.asin || null,
+      titleKey: row.titleKey || null
+    }))
+
+    // ── Finished author weights (cap 20, sorted descending) ─────────────────────────
+    const finishedAuthorWeights = await this._buildFinishedAuthorWeights(finishedBookIds)
+
+    // ── Recently finished (last ~30 by updatedAt desc) ───────────────────────────────
+    const finishedProgress = allProgress
+      .filter((mp) => mp.isFinished)
+      .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+      .slice(0, 30)
+
+    const recentlyFinished = []
+    for (const mp of finishedProgress) {
+      const libraryItemId = bookIdToLibraryItemId.get(mp.mediaItemId)
+      if (!libraryItemId) continue
+      const li = libraryItems.find((item) => item.id === libraryItemId)
+      const book = li?.media
+      if (!book) continue
+      const authors = (book.authors || []).map((a) => a.name).filter(Boolean)
+      const narrators = book.narrators || []
+      recentlyFinished.push({
+        title: book.title,
+        author: authors[0] || null,
+        genres: book.genres || [],
+        narrators
+      })
+    }
+
+    return {
+      schemaVersion: 1,
+      generatedAt: new Date().toISOString(),
+      user: { id: user.id, username: user.username },
+      owned,
+      progress,
+      seriesGaps,
+      deterministicNextBook,
+      suppressions,
+      finishedAuthorWeights,
+      recentlyFinished
+    }
+  }
+
+  /**
+   * Build finishedAuthorWeights from finishedBookIds.
+   * Duplicates logic from generatePurchaseSuggestions to avoid premature extraction.
+   * @param {Set<string>} finishedBookIds
+   * @returns {Promise<Array<{name: string, count: number}>>}
+   */
+  async _buildFinishedAuthorWeights(finishedBookIds) {
+    const finishedAuthorWeights = new Map()
+    if (!finishedBookIds.size) return []
+
+    const finishedItems = await Database.libraryItemModel.findAll({
+      where: { mediaType: 'book' },
+      include: [
+        {
+          model: Database.bookModel,
+          attributes: ['id', 'title', 'asin'],
+          include: [{ model: Database.authorModel, attributes: ['name'] }]
+        }
+      ]
+    })
+    for (const li of finishedItems) {
+      const book = li.media || li.book
+      if (!book || !finishedBookIds.has(book.id)) continue
+      for (const a of book.authors || []) {
+        const name = String(a.name || '').toLowerCase().trim()
+        if (!name) continue
+        finishedAuthorWeights.set(name, (finishedAuthorWeights.get(name) || 0) + 1)
+      }
+    }
+    return [...finishedAuthorWeights.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 20)
+      .map(([name, count]) => ({ name, count }))
+  }
+
+  /**
+   * POST /api/suggestions/import
+   * Import suggestions from the Hermes worker.
+   * Admin only — the worker authenticates via an API key bound to an admin user.
+   *
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   */
+  async importSuggestions(req, res) {
+    if (!req.user?.isAdminOrUp) return res.sendStatus(403)
+
+    const { schemaVersion, userId, nextBook, purchase } = req.body || {}
+    if (schemaVersion !== 1) return res.status(400).json({ error: 'Unsupported schemaVersion' })
+    if (!userId) return res.status(400).json({ error: 'userId required' })
+
+    const dryRun = req.query.dryRun === '1' || req.query.dryRun === 'true'
+
+    try {
+      const user = await Database.userModel.getUserById(userId)
+      if (!user) return res.status(404).json({ error: 'User not found' })
+
+      const suppressions = await Database.suggestionFeedbackModel.getSuppressions(userId)
+
+      // Validate nextBook rows
+      const acceptedNextBook = []
+      const rejectedNextBook = []
+      for (const row of nextBook || []) {
+        const libraryItem = await Database.libraryItemModel.findByPk(row.libraryItemId)
+        if (!libraryItem || libraryItem.mediaType !== 'book') {
+          rejectedNextBook.push({ libraryItemId: row.libraryItemId, reason: 'libraryItemId not found or not a book' })
+          continue
+        }
+        if (suppressions.libraryItemIds.has(row.libraryItemId)) {
+          rejectedNextBook.push({ libraryItemId: row.libraryItemId, reason: 'suppressed' })
+          continue
+        }
+        acceptedNextBook.push({
+          libraryItemId: row.libraryItemId,
+          title: row.title,
+          author: row.author || null,
+          seriesName: row.seriesName || null,
+          seriesSequence: row.seriesSequence || null,
+          score: Number(row.score) || 0,
+          rationale: row.rationale || null
+        })
+      }
+
+      // Validate purchase rows
+      const acceptedPurchase = []
+      const rejectedPurchase = []
+      for (const row of purchase || []) {
+        const asin = normalizeAsin(row.asin)
+        if (!asin) {
+          rejectedPurchase.push({ title: row.title, reason: 'missing asin' })
+          continue
+        }
+        if (suppressions.asins.has(asin) || (row.title && suppressions.titleKeys.has(normalizeTitleKey(row.title)))) {
+          rejectedPurchase.push({ title: row.title, reason: 'suppressed' })
+          continue
+        }
+        acceptedPurchase.push({
+          libraryItemId: null,
+          title: row.title,
+          author: row.author || null,
+          seriesName: row.seriesName || null,
+          seriesSequence: row.seriesSequence || null,
+          score: Number(row.score) || 0,
+          rationale: row.rationale || null,
+          coverUrl: row.coverUrl || null,
+          asin
+        })
+      }
+
+      const accepted = { nextBook: acceptedNextBook.length, purchase: acceptedPurchase.length }
+      const rejected = { nextBook: rejectedNextBook, purchase: rejectedPurchase }
+
+      if (dryRun) {
+        return res.json({ dryRun: true, accepted, rejected })
+      }
+
+      const t = await Database.sequelize.transaction()
+      try {
+        await Database.suggestionModel.replaceForUser(userId, 'next-book', acceptedNextBook, t)
+        await Database.suggestionModel.replaceForUser(userId, 'purchase', acceptedPurchase, t)
+        await t.commit()
+        res.json({ dryRun: false, accepted, rejected })
+      } catch (error) {
+        await t.rollback()
+        throw error
+      }
+    } catch (error) {
+      Logger.error('[SuggestionController] importSuggestions failed:', error)
+      res.status(500).json({ error: 'Failed to import suggestions' })
+    }
+  }
 }
 
 module.exports = new SuggestionController()
