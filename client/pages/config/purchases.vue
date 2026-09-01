@@ -36,6 +36,11 @@
             <a :href="goodreadsUrl(item)" target="_blank" rel="noopener noreferrer" class="text-xs text-blue-400 hover:text-blue-300 hover:underline">
               {{ $strings.LabelAIPurchaseGoodreads }}
             </a>
+            <div class="flex items-center gap-1 mt-1">
+              <button type="button" :aria-label="$strings.ButtonAISuggestionAlreadyListened" :title="$strings.ButtonAISuggestionAlreadyListened" class="material-symbols text-sm hover:text-success" @click="sendPurchaseFeedback(item, 'already-listened')">check_circle</button>
+              <button type="button" :aria-label="$strings.ButtonAISuggestionNotInterested" :title="$strings.ButtonAISuggestionNotInterested" class="material-symbols text-sm hover:text-warning" @click="sendPurchaseFeedback(item, 'not-interested')">thumb_down</button>
+              <button type="button" :aria-label="$strings.ButtonAISuggestionDismiss" :title="$strings.ButtonAISuggestionDismiss" class="material-symbols text-sm hover:text-error" @click="sendPurchaseFeedback(item, 'dismiss')">close</button>
+            </div>
           </div>
         </div>
       </div>
@@ -106,6 +111,16 @@ export default {
     },
     onCoverError(e) {
       if (e?.target) e.target.style.display = 'none'
+    },
+    async sendPurchaseFeedback(item, action) {
+      try {
+        await this.$axios.$post('/api/suggestions/feedback', { type: 'purchase', action, asin: item.asin || null, title: item.title })
+        const idx = this.purchases.findIndex((p) => (p.id || p.asin) === (item.id || item.asin))
+        if (idx !== -1) this.purchases.splice(idx, 1)
+        this.$toast.success(this.$getString('MessageAISuggestionFeedbackRecorded'))
+      } catch (error) {
+        this.$toast.error(error?.response?.data?.error || 'Failed to record feedback')
+      }
     }
   }
 }
