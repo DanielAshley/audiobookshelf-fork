@@ -1,7 +1,14 @@
 const chai = require('chai')
 const expect = chai.expect
 
-const { scoreSeries, scoreAllSeries, computeProgress } = require('../../../server/utils/suggestionScorer')
+const {
+  scoreSeries,
+  scoreAllSeries,
+  computeProgress,
+  scoreAuthorBackCatalog,
+  scoreGenreNeighbors,
+  scoreAllCandidates
+} = require('../../../server/utils/suggestionScorer')
 
 // Fixed clock so "recently active" / "new book" windows are deterministic.
 const NOW = 1_700_000_000_000
@@ -166,6 +173,119 @@ describe('suggestionScorer', () => {
     it('returns 0 when neither progress nor currentTime/duration is usable', () => {
       expect(computeProgress({}, {})).to.equal(0)
       expect(computeProgress({ progress: 0 }, {})).to.equal(0)
+    })
+  })
+
+  describe('scoreAuthorBackCatalog', () => {
+    function lib(id, overrides = {}) {
+      return {
+        libraryItemId: `li-${id}`,
+        book: { id, title: `Book ${id}`, author: 'Pat', ...overrides }
+      }
+    }
+
+    it('picks an unread standalone by an author the user has finished', () => {
+      const books = [lib('fin'), lib('unread')]
+      const progress = { fin: { bookId: 'fin', isFinished: true } }
+      const out = scoreAuthorBackCatalog(books, progress, OPTS)
+      expect(out).to.have.lengthOf(1)
+      expect(out[0].bookId).to.equal('unread')
+      expect(out[0].signals).to.include('author-back-catalog(+0.45)')
+      expect(out[0].score).to.be.closeTo(0.45, 1e-9)
+    })
+
+    it('never returns a finished book', () => {
+      const books = [lib('fin'), lib('also-fin')]
+      const progress = {
+        fin: { bookId: 'fin', isFinished: true },
+        'also-fin': { bookId: 'also-fin', isFinished: true }
+      }
+      expect(scoreAuthorBackCatalog(books, progress, OPTS)).to.have.lengthOf(0)
+    })
+  })
+
+  describe('scoreGenreNeighbors', () => {
+    function lib(id, genres, overrides = {}) {
+      return {
+        libraryItemId: `li-${id}`,
+        book: { id, title: `Book ${id}`, author: 'Pat', genres, ...overrides }
+      }
+    }
+
+    it('suggests unread books in a genre finished in the last 90 days', () => {
+      const books = [
+        lib('fin', ['Fantasy']),
+        lib('unread', ['Fantasy'])
+      ]
+      const progress = {
+        fin: { bookId: 'fin', isFinished: true, updatedAt: NOW - 10 * DAY }
+      }
+      const out = scoreGenreNeighbors(books, progress, OPTS)
+      expect(out.some((c) => c.bookId === 'unread')).to.equal(true)
+      expect(out.find((c) => c.bookId === 'unread').signals).to.include('genre-neighbor(+0.30)')
+    })
+
+    it('excludes a libraryItemId already taken by series-next', () => {
+      const books = [
+        lib('fin', ['Fantasy']),
+        lib('b2', ['Fantasy'])
+      ]
+      const progress = {
+        fin: { bookId: 'fin', isFinished: true, updatedAt: NOW - 10 * DAY }
+      }
+      const out = scoreGenreNeighbors(books, progress, {
+        ...OPTS,
+        excludeLibraryItemIds: new Set(['li-b2'])
+      })
+      expect(out.some((c) => c.libraryItemId === 'li-b2')).to.equal(false)
+    })
+  })
+
+  describe('scoreAllCandidates', () => {
+    it('keeps series-next ranked above author back-catalog', () => {
+      const seriesLists = [{ items: series() }]
+      const libraryBooks = [
+        { libraryItemId: 'li-b1', book: { id: 'b1', title: 'Book b1', author: 'Author', seriesName: 'Series' } },
+        { libraryItemId: 'li-b2', book: { id: 'b2', title: 'Book b2', author: 'Author', seriesName: 'Series' } },
+        { libraryItemId: 'li-b3', book: { id: 'b3', title: 'Book b3', author: 'Author', seriesName: 'Series' } },
+        { libraryItemId: 'li-fin-pat', book: { id: 'fin-pat', title: 'Pat Fin', author: 'Pat' } },
+        { libraryItemId: 'li-standalone', book: { id: 'sa', title: 'Other', author: 'Pat' } }
+      ]
+      const progress = {
+        b1: { bookId: 'b1', isFinished: true },
+        'fin-pat': { bookId: 'fin-pat', isFinished: true }
+      }
+      const out = scoreAllCandidates({ seriesLists, libraryBooks, progressByBookId: progress }, OPTS)
+      expect(out[0].bookId).to.equal('b2')
+      expect(out[0].signals).to.include('series-next(+0.80)')
+      expect(out.some((c) => c.bookId === 'sa')).to.equal(true)
+      expect(out.find((c) => c.bookId === 'sa').score).to.be.below(out[0].score)
+    })
+
+    it('does not emit a genre neighbor when that book is already series-next', () => {
+      const seriesLists = [{ items: series() }]
+      const libraryBooks = [
+        {
+          libraryItemId: 'li-b1',
+          book: { id: 'b1', title: 'Book b1', author: 'Author', genres: ['Fantasy'] }
+        },
+        {
+          libraryItemId: 'li-b2',
+          book: { id: 'b2', title: 'Book b2', author: 'Author', genres: ['Fantasy'] }
+        },
+        {
+          libraryItemId: 'li-b3',
+          book: { id: 'b3', title: 'Book b3', author: 'Author', genres: ['Fantasy'] }
+        }
+      ]
+      const progress = {
+        b1: { bookId: 'b1', isFinished: true, updatedAt: NOW - 2 * DAY }
+      }
+      const out = scoreAllCandidates({ seriesLists, libraryBooks, progressByBookId: progress }, OPTS)
+      const b2 = out.filter((c) => c.bookId === 'b2')
+      expect(b2).to.have.lengthOf(1)
+      expect(b2[0].signals).to.include('series-next(+0.80)')
+      expect(b2[0].signals.some((s) => s.startsWith('genre-neighbor'))).to.equal(false)
     })
   })
 })

@@ -10,6 +10,8 @@
  *   +0.50  finished-prior     (the immediately preceding book is finished)
  *   +0.20  new-book boost     (book was recently added and prior is finished)
  *   -0.40  half-abandoned     (progress 10–85%, not finished, not recently active)
+ *   +0.45  author back-catalog (unread owned book by an author the user has finished)
+ *   +0.30  genre neighbor     (unread owned book sharing a genre of a recently finished book)
  */
 
 /** How long "recently active" means (default 30 days). */
@@ -20,6 +22,7 @@ const DEFAULT_RECENT_MS = 30 * 24 * 60 * 60 * 1000
  * @property {string}      id
  * @property {string}      [title]
  * @property {string}      [author]      — comma-separated author names
+ * @property {string[]}    [genres]      — genre labels (author/genre scoring)
  * @property {string}      [seriesName]
  * @property {string}      [seriesSequence]
  * @property {number}      [duration]    — seconds, used as fallback for progress calc
@@ -158,6 +161,273 @@ function scoreAllSeries(seriesList, progressByBookId, opts = {}) {
 }
 
 /**
+ * Score author back-catalog: for each author with >=1 finished book,
+ * pick the highest-priority unread owned book that is not already a series-next candidate.
+ * Weight ~+0.45 (below series-next).
+ *
+ * @param {Array<{ libraryItemId: string, book: BookInput }>} libraryBooks
+ * @param {Record<string, ProgressInput>} progressByBookId
+ * @param {object} [opts]
+ * @param {number} [opts.nowMs]
+ * @param {number} [opts.recentMs]
+ * @param {Set<string>} [opts.excludeLibraryItemIds] - libraryItemIds to skip (e.g., series-next)
+ * @returns {ScoredCandidate[]}
+ */
+function scoreAuthorBackCatalog(libraryBooks, progressByBookId, opts = {}) {
+  const now = opts.nowMs ?? Date.now()
+  const recentMs = opts.recentMs ?? DEFAULT_RECENT_MS
+  const excludeIds = opts.excludeLibraryItemIds ?? new Set()
+
+  // Group books by author (lowercased)
+  const authorToBooks = {}
+  for (const { libraryItemId, book } of libraryBooks) {
+    if (excludeIds.has(libraryItemId)) continue
+    if (!book.author) continue
+
+    const authors = book.author.split(',').map(a => a.trim().toLowerCase()).filter(Boolean)
+    for (const author of authors) {
+      if (!authorToBooks[author]) authorToBooks[author] = []
+      authorToBooks[author].push({ libraryItemId, book })
+    }
+  }
+
+  // Find authors with at least one finished book
+  const finishedAuthors = new Set()
+  for (const [author, books] of Object.entries(authorToBooks)) {
+    for (const { book } of books) {
+      const mp = progressByBookId[book.id]
+      if (mp?.isFinished) {
+        finishedAuthors.add(author)
+        break
+      }
+    }
+  }
+
+  // For each finished author, find their unread owned books
+  const candidates = []
+  for (const author of finishedAuthors) {
+    const books = authorToBooks[author]
+    let bestCandidate = null
+    let bestScore = -Infinity
+
+    for (const { libraryItemId, book } of books) {
+      const mp = progressByBookId[book.id]
+
+      // Skip finished books
+      if (mp?.isFinished) continue
+
+      // Skip in-progress recently-active books (existing 30-day recentMs window)
+      if (mp && !mp.isFinished) {
+        const prog = computeProgress(mp, book)
+        const recentlyActive = mp.updatedAt != null && now - mp.updatedAt < recentMs
+        if (prog > 0 && recentlyActive) continue
+      }
+
+      // Skip half-abandoned (progress 0.10-0.85, not finished, not recently active)
+      // UNLESS touched in the last 7 days
+      if (mp && !mp.isFinished) {
+        const prog = computeProgress(mp, book)
+        const recentlyActive = mp.updatedAt != null && now - mp.updatedAt < recentMs
+        const sevenDaysMs = 7 * 24 * 60 * 60 * 1000
+        const recentlyTouched = mp.updatedAt != null && now - mp.updatedAt < sevenDaysMs
+
+        if (prog > 0.1 && prog < 0.85 && !recentlyActive && !recentlyTouched) {
+          continue
+        }
+      }
+
+      // Score this candidate
+      let score = 0.45 // base weight for author back-catalog
+      const signals = ['author-back-catalog(+0.45)']
+
+      // Small boost if book was recently added
+      if (book.addedAt && now - book.addedAt < recentMs) {
+        score += 0.1
+        signals.push('new-book(+0.10)')
+      }
+
+      // Prefer books by authors with more finished books (optional tiebreaker)
+      // We don't track count here, but we could add it later
+
+      if (score > bestScore) {
+        bestScore = score
+        bestCandidate = {
+          libraryItemId,
+          bookId: book.id,
+          title: book.title || '',
+          author: book.author || null,
+          seriesName: book.seriesName || null,
+          seriesSequence: book.seriesSequence || null,
+          score,
+          signals,
+          rationale: null
+        }
+      }
+    }
+
+    if (bestCandidate) {
+      candidates.push(bestCandidate)
+    }
+  }
+
+  return candidates
+}
+
+/**
+ * Score genre neighbors: from genres of books finished in the last 90 days,
+ * pick unread owned books in those genres. Weight ~+0.30. Cap 3 per genre.
+ *
+ * @param {Array<{ libraryItemId: string, book: BookInput }>} libraryBooks
+ * @param {Record<string, ProgressInput>} progressByBookId
+ * @param {object} [opts]
+ * @param {number} [opts.nowMs]
+ * @param {number} [opts.recentMs]
+ * @param {Set<string>} [opts.excludeLibraryItemIds] - libraryItemIds to skip
+ * @returns {ScoredCandidate[]}
+ */
+function scoreGenreNeighbors(libraryBooks, progressByBookId, opts = {}) {
+  const now = opts.nowMs ?? Date.now()
+  const recentMs = opts.recentMs ?? DEFAULT_RECENT_MS
+  const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000
+  const excludeIds = opts.excludeLibraryItemIds ?? new Set()
+
+  // Collect genres from finished books in the last 90 days
+  const finishedGenres = new Set()
+  for (const { book } of libraryBooks) {
+    const mp = progressByBookId[book.id]
+    if (mp?.isFinished && mp.updatedAt && now - mp.updatedAt < ninetyDaysMs) {
+      if (book.genres && Array.isArray(book.genres)) {
+        for (const genre of book.genres) {
+          if (genre) finishedGenres.add(genre.toLowerCase())
+        }
+      }
+    }
+  }
+
+  if (finishedGenres.size === 0) return []
+
+  // Group books by genre
+  const genreToBooks = {}
+  for (const { libraryItemId, book } of libraryBooks) {
+    if (excludeIds.has(libraryItemId)) continue
+    if (!book.genres || !Array.isArray(book.genres)) continue
+
+    for (const genre of book.genres) {
+      const g = genre.toLowerCase()
+      if (!finishedGenres.has(g)) continue
+      if (!genreToBooks[g]) genreToBooks[g] = []
+      genreToBooks[g].push({ libraryItemId, book })
+    }
+  }
+
+  // For each genre, pick up to 3 unread owned books
+  const candidates = []
+  for (const [genre, books] of Object.entries(genreToBooks)) {
+    let count = 0
+    for (const { libraryItemId, book } of books) {
+      if (count >= 3) break
+
+      const mp = progressByBookId[book.id]
+
+      // Skip finished books
+      if (mp?.isFinished) continue
+
+      // Skip in-progress recently-active books
+      if (mp && !mp.isFinished) {
+        const prog = computeProgress(mp, book)
+        const recentlyActive = mp.updatedAt != null && now - mp.updatedAt < recentMs
+        if (prog > 0 && recentlyActive) continue
+      }
+
+      // Skip half-abandoned unless touched in last 7 days
+      if (mp && !mp.isFinished) {
+        const prog = computeProgress(mp, book)
+        const recentlyActive = mp.updatedAt != null && now - mp.updatedAt < recentMs
+        const sevenDaysMs = 7 * 24 * 60 * 60 * 1000
+        const recentlyTouched = mp.updatedAt != null && now - mp.updatedAt < sevenDaysMs
+
+        if (prog > 0.1 && prog < 0.85 && !recentlyActive && !recentlyTouched) {
+          continue
+        }
+      }
+
+      // Score this candidate
+      let score = 0.30 // base weight for genre neighbor
+      const signals = ['genre-neighbor(+0.30)']
+
+      if (book.addedAt && now - book.addedAt < recentMs) {
+        score += 0.05
+        signals.push('new-book(+0.05)')
+      }
+
+      candidates.push({
+        libraryItemId,
+        bookId: book.id,
+        title: book.title || '',
+        author: book.author || null,
+        seriesName: book.seriesName || null,
+        seriesSequence: book.seriesSequence || null,
+        score,
+        signals,
+        rationale: null
+      })
+      count++
+    }
+  }
+
+  return candidates
+}
+
+/**
+ * Score all candidates from all sources, combine, dedupe by libraryItemId (keep highest),
+ * sort by raw score desc, clamp to [0,1].
+ *
+ * @param {object} params
+ * @param {Array<{ items: SeriesItem[] }>} params.seriesLists
+ * @param {Array<{ libraryItemId: string, book: BookInput }>} params.libraryBooks
+ * @param {Record<string, ProgressInput>} params.progressByBookId
+ * @param {object} [opts]
+ * @returns {ScoredCandidate[]}
+ */
+function scoreAllCandidates({ seriesLists, libraryBooks, progressByBookId }, opts = {}) {
+  // First get series-next candidates (strongest signal)
+  const seriesCandidates = scoreAllSeries(seriesLists, progressByBookId, opts)
+
+  // Track libraryItemIds already used by series-next
+  const seriesItemIds = new Set(seriesCandidates.map(c => c.libraryItemId))
+
+  // Get author back-catalog candidates (excluding series-next)
+  const authorCandidates = scoreAuthorBackCatalog(libraryBooks, progressByBookId, {
+    ...opts,
+    excludeLibraryItemIds: seriesItemIds
+  })
+
+  // Get genre neighbor candidates (excluding series-next and author picks)
+  const authorItemIds = new Set(authorCandidates.map(c => c.libraryItemId))
+  const genreExcludeIds = new Set([...seriesItemIds, ...authorItemIds])
+  const genreCandidates = scoreGenreNeighbors(libraryBooks, progressByBookId, {
+    ...opts,
+    excludeLibraryItemIds: genreExcludeIds
+  })
+
+  // Combine all candidates
+  const allCandidates = [...seriesCandidates, ...authorCandidates, ...genreCandidates]
+
+  // Sort by raw score descending, then dedupe by libraryItemId keeping highest
+  const best = {}
+  for (const c of allCandidates.sort((a, b) => b.score - a.score)) {
+    if (!best[c.libraryItemId] || c.score > best[c.libraryItemId].score) {
+      best[c.libraryItemId] = c
+    }
+  }
+
+  // Return sorted by score desc, clamped to [0,1]
+  return Object.values(best)
+    .sort((a, b) => b.score - a.score)
+    .map((c) => ({ ...c, score: Math.max(0, Math.min(1, c.score)) }))
+}
+
+/**
  * Compute a 0–1 progress fraction from a ProgressInput.
  * Prefers the pre-computed `progress` field; falls back to currentTime/duration.
  *
@@ -171,4 +441,11 @@ function computeProgress(mp, book) {
   return 0
 }
 
-module.exports = { scoreSeries, scoreAllSeries, computeProgress }
+module.exports = {
+  scoreSeries,
+  scoreAllSeries,
+  computeProgress,
+  scoreAuthorBackCatalog,
+  scoreGenreNeighbors,
+  scoreAllCandidates
+}
