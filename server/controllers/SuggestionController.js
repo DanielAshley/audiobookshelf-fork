@@ -24,6 +24,21 @@ class SuggestionController {
   constructor() {}
 
   /**
+   * Generate both next-book and purchase suggestions for a user.
+   * Used by both manual refresh (HTTP) and background cron.
+   * @param {import('../models/User')} user
+   * @returns {Promise<{nextBook: Suggestion[], purchase: Suggestion[]}>}
+   */
+  async refreshBothForUser(user) {
+    const [nextBook, purchase] = await Promise.all([
+      this.generateNextBookSuggestions(user),
+      this.generatePurchaseSuggestions(user)
+    ])
+    Logger.info(`[SuggestionController] Refresh complete for "${user.username}": ${nextBook.length} next-book, ${purchase.length} purchase suggestion(s)`)
+    return { nextBook, purchase }
+  }
+
+  /**
    * Middleware: require logged-in user.
    */
   middleware(req, res, next) {
@@ -49,11 +64,7 @@ class SuggestionController {
 
     Logger.info(`[SuggestionController] Manual suggestion refresh requested by "${user.username}"`)
     try {
-      const [nextBook, purchase] = await Promise.all([
-        this.generateNextBookSuggestions(user),
-        this.generatePurchaseSuggestions(user)
-      ])
-      Logger.info(`[SuggestionController] Refresh complete for "${user.username}": ${nextBook.length} next-book, ${purchase.length} purchase suggestion(s)`)
+      const { nextBook, purchase } = await this.refreshBothForUser(user)
       res.json({
         nextBook: nextBook.map((s) => s.toJSON()),
         purchase: purchase.map((s) => s.toJSON())
