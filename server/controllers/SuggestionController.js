@@ -88,6 +88,52 @@ class SuggestionController {
   }
 
   /**
+   * POST /api/suggestions/feedback
+   * Record user feedback (dismiss / not-interested / already-listened) on a suggestion card.
+   * Removes the suggestion from the user's cached suggestions and stores the feedback
+   * for future filtering (suppressions).
+   *
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   */
+  async postSuggestionFeedback(req, res) {
+    const user = req.user
+    const { type, action, libraryItemId, asin, title } = req.body || {}
+    if (!['next-book', 'purchase'].includes(type)) return res.status(400).json({ error: 'Invalid type' })
+    if (!['dismiss', 'not-interested', 'already-listened'].includes(action)) return res.status(400).json({ error: 'Invalid action' })
+    try {
+      if (type === 'next-book') {
+        if (!libraryItemId) return res.status(400).json({ error: 'libraryItemId required for next-book feedback' })
+        await Database.suggestionFeedbackModel.recordFeedback(user.id, { action, libraryItemId })
+        await Database.suggestionModel.destroy({ where: { userId: user.id, type: 'next-book', libraryItemId } })
+        if (action === 'already-listened') {
+          const libraryItem = await Database.libraryItemModel.findByPk(libraryItemId, { include: [{ model: Database.bookModel, attributes: ['duration'] }] })
+          const duration = libraryItem?.media?.duration || 0
+          await user.createUpdateMediaProgressFromPayload({ libraryItemId, isFinished: true, duration, currentTime: duration })
+        }
+      } else {
+        const normalizedAsin = normalizeAsin(asin)
+        const key = normalizedAsin ? null : normalizeTitleKey(title)
+        if (!normalizedAsin && !key) return res.status(400).json({ error: 'asin or title required for purchase feedback' })
+        await Database.suggestionFeedbackModel.recordFeedback(user.id, { action, asin: normalizedAsin || null, titleKey: key || null })
+        const where = { userId: user.id, type: 'purchase' }
+        if (normalizedAsin) where.asin = normalizedAsin
+        await Database.suggestionModel.destroy({ where })
+        if (key) {
+          // also drop any cached purchase row matching by title when there's no ASIN
+          const purchaseRows = await Database.suggestionModel.findAll({ where: { userId: user.id, type: 'purchase' } })
+          const toRemove = purchaseRows.filter((r) => normalizeTitleKey(r.title) === key).map((r) => r.id)
+          if (toRemove.length) await Database.suggestionModel.destroy({ where: { id: toRemove } })
+        }
+      }
+      res.sendStatus(200)
+    } catch (error) {
+      Logger.error(`[SuggestionController] postSuggestionFeedback failed for user "${user.username}":`, error)
+      res.status(500).json({ error: 'Failed to record feedback' })
+    }
+  }
+
+  /**
    * GET /api/ollama/models
    * Probe an Ollama server and return its model list. Admin only. Used by the AI
    * settings UI to validate the URL (green check / red X, T4.7) and to populate the
@@ -213,7 +259,8 @@ class SuggestionController {
       }
     }
 
-    const candidates = scoreAllSeries(Object.values(seriesMap), progressByBookId)
+    const suppressions = await Database.suggestionFeedbackModel.getSuppressions(user.id)
+    const candidates = scoreAllSeries(Object.values(seriesMap), progressByBookId).filter((c) => !suppressions.libraryItemIds.has(c.libraryItemId))
     Logger.info(`[SuggestionController] scoreCandidates: ${libraryItems.length} book item(s), ${Object.keys(seriesMap).length} series with data, ${Object.keys(progressByBookId).length} progress row(s) → ${candidates.length} candidate(s)`)
     return candidates
   }
@@ -300,6 +347,10 @@ class SuggestionController {
       const asin = normalizeAsin(book?.asin)
       if (asin) owned.asins.add(asin)
     }
+
+    const suppressions = await Database.suggestionFeedbackModel.getSuppressions(user.id)
+    for (const key of suppressions.titleKeys) owned.titles.add(key)
+    for (const a of suppressions.asins) owned.asins.add(a)
 
     // Finished-author weights for ranking bias (more finishes → stronger boost)
     const allProgress = await Database.mediaProgressModel.findAll({ where: { userId: user.id } })

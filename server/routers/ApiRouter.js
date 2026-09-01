@@ -362,6 +362,7 @@ class ApiRouter {
     // AI Suggestions
     this.router.post('/suggestions/refresh', SuggestionController.middleware.bind(this), SuggestionController.refreshSuggestions.bind(SuggestionController))
     this.router.get('/suggestions', SuggestionController.middleware.bind(this), SuggestionController.getSuggestions.bind(SuggestionController))
+    this.router.post('/suggestions/feedback', SuggestionController.middleware.bind(this), SuggestionController.postSuggestionFeedback.bind(SuggestionController))
     this.router.get('/ollama/models', SuggestionController.middleware.bind(this), SuggestionController.getOllamaModels.bind(SuggestionController))
 
     // Re-process jobs monitor (Epic 11)
