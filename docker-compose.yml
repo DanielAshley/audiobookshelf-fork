@@ -51,6 +51,13 @@ services:
       # Timezone (change to your local timezone)
       - TZ=America/New_York
 
+      # === GPU Queue for Ollama (SUG-06) ===
+      # Route suggestion generation through the GPU queue (windows-ollama-queue)
+      # to avoid colliding with other agents on the RTX 5080.
+      - OLLAMA_QUEUE_URL=http://192.168.0.198:8080
+      - OLLAMA_QUEUE_CLIENT_ID=abs-suggestions
+      - OLLAMA_QUEUE_PRIORITY=0
+
       # === Custom Metadata Control (for this fork) ===
       # Set to "true" to disable automatic/bulk metadata updating.
       # - "Match All" and automatic cover/metadata fetching during library scans are blocked.
@@ -112,6 +119,7 @@ services:
       LLM_FALLBACK_PROVIDER: "none"
       OLLAMA_BASE_URL: "http://192.168.0.198:11434"
       OLLAMA_QUEUE_URL: "http://192.168.0.198:8080"
+      OLLAMA_QUEUE_FALLBACK_URL: "http://192.168.0.189:8080"
       OLLAMA_QUEUE_CLIENT_ID: "abs-book-processor"
       OLLAMA_QUEUE_PRIORITY: "0"
       OLLAMA_MODEL: "qwen3.5:9b"
