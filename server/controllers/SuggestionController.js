@@ -928,7 +928,7 @@ class SuggestionController {
 
     // finishedByGenre: tally genres from finished books, track lastFinishedAt per genre
     const genreMap = new Map()
-    for (const p of progress.filter(p => p.isFinished)) {
+    for (const p of progress.filter((p) => p.isFinished)) {
       const ownedEntry = ownedMap.get(p.bookId)
       if (!ownedEntry) continue
       for (const genre of ownedEntry.genres) {
@@ -952,7 +952,7 @@ class SuggestionController {
 
     // finishedByNarrator: tally narrators from finished books
     const narratorMap = new Map()
-    for (const p of progress.filter(p => p.isFinished)) {
+    for (const p of progress.filter((p) => p.isFinished)) {
       const ownedEntry = ownedMap.get(p.bookId)
       if (!ownedEntry) continue
       for (const narrator of ownedEntry.narrators) {
@@ -986,13 +986,13 @@ class SuggestionController {
     dnf.length = Math.min(dnf.length, 20)
 
     // recentlyFinished: compact view from existing finishedProgress (already capped at 30)
-    const tasteRecentlyFinished = finishedProgress.slice(0, 10).map(mp => {
+    const tasteRecentlyFinished = finishedProgress.slice(0, 10).map((mp) => {
       const libraryItemId = bookIdToLibraryItemId.get(mp.mediaItemId)
       if (!libraryItemId) return null
-      const li = libraryItems.find(item => item.id === libraryItemId)
+      const li = libraryItems.find((item) => item.id === libraryItemId)
       if (!li || !li.media) return null
       const book = li.media
-      const authors = (book.authors || []).map(a => a.name).filter(Boolean)
+      const authors = (book.authors || []).map((a) => a.name).filter(Boolean)
       return {
         title: book.title,
         author: authors[0] || null,
@@ -1003,7 +1003,7 @@ class SuggestionController {
 
     // recentlyAddedUnread: owned books added within last 14 days with zero progress
     const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000
-    const progressBookIds = new Set(progress.map(p => p.bookId))
+    const progressBookIds = new Set(progress.map((p) => p.bookId))
     const recentlyAddedUnread = []
     for (const entry of owned) {
       if (!entry.addedAt) continue
