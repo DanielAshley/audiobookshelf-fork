@@ -69,6 +69,8 @@ class ServerSettings {
     this.ollamaModel = ''
     // How often (in hours) to regenerate AI suggestions in the background (0 = disabled)
     this.suggestionRefreshHours = 24
+    // Enqueue external worker instead of in-process Ollama generation (default true)
+    this.suggestionWorkerEnabled = true
 
     // Auto-fix (Epic 13): automatically re-process book items whose directory
     // holds 2+ audio files through the book-processor pipeline. Opt-in.
@@ -147,6 +149,7 @@ class ServerSettings {
     this.ollamaUrl = settings.ollamaUrl || 'http://localhost:11434'
     this.ollamaModel = settings.ollamaModel || ''
     this.suggestionRefreshHours = !isNaN(settings.suggestionRefreshHours) ? Number(settings.suggestionRefreshHours) : 24
+    this.suggestionWorkerEnabled = settings.suggestionWorkerEnabled !== undefined ? !!settings.suggestionWorkerEnabled : true
     this.autoFixMultiFileBooks = !!settings.autoFixMultiFileBooks
     this.autoFixMissingCovers = !!settings.autoFixMissingCovers
 
@@ -267,6 +270,7 @@ class ServerSettings {
       ollamaUrl: this.ollamaUrl,
       ollamaModel: this.ollamaModel,
       suggestionRefreshHours: this.suggestionRefreshHours,
+      suggestionWorkerEnabled: this.suggestionWorkerEnabled,
       autoFixMultiFileBooks: this.autoFixMultiFileBooks,
       autoFixMissingCovers: this.autoFixMissingCovers,
       version: this.version,

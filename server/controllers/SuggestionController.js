@@ -5,6 +5,8 @@ const { promptJSON, isReachable, getConfig, listModels } = require('../utils/oll
 const { scoreAllCandidates, applyDiversityCap } = require('../utils/suggestionScorer')
 const { detectGaps } = require('../utils/seriesGapDetector')
 const { normalizeTitleKey, normalizeAsin, resolveSeriesGap, validateLlmPurchase } = require('../utils/purchaseSuggestionResolver')
+const { enqueueSuggestionWorker } = require('../utils/suggestionWorkerEnqueue')
+const path = require('path')
 
 /**
  * Controller for AI suggestion endpoints.
@@ -31,13 +33,50 @@ class SuggestionController {
    * @param {import('../models/User')} user
    * @returns {Promise<{nextBook: Suggestion[], purchase: Suggestion[]}>}
    */
-  async refreshBothForUser(user) {
-    const [nextBook, purchase] = await Promise.all([
-      this.generateNextBookSuggestions(user),
-      this.generatePurchaseSuggestions(user)
-    ])
-    Logger.info(`[SuggestionController] Refresh complete for "${user.username}": ${nextBook.length} next-book, ${purchase.length} purchase suggestion(s)`)
-    return { nextBook, purchase }
+  async refreshBothForUser(user, reason = 'interval') {
+    // Enqueue the worker request
+    const queueDir = process.env.SUGGESTION_WORKER_QUEUE_DIR || '/mnt/hdd1/git/hermes-workers/sections/abs-suggestions/queue'
+    enqueueSuggestionWorker({
+      requestedAt: new Date().toISOString(),
+      userId: user.id,
+      reason
+    }, queueDir)
+
+    // Stale fallback: only run deterministic scoring if cache is older than suggestionRefreshHours * 2
+    const settings = Database.serverSettings
+    const staleThresholdHours = (settings?.suggestionRefreshHours || 24) * 2
+    const staleThresholdMs = staleThresholdHours * 60 * 60 * 1000
+
+    const latestSuggestion = await Database.suggestionModel.findOne({
+      where: { userId: user.id },
+      order: [['generatedAt', 'DESC']]
+    })
+
+    const shouldRunFallback = !latestSuggestion ||
+      (Date.now() - new Date(latestSuggestion.generatedAt).getTime()) > staleThresholdMs
+
+    if (shouldRunFallback) {
+      Logger.info(`[SuggestionController] Stale fallback triggered for user "${user.username}" (reason: ${reason})`)
+      // Run only deterministic next-book scoring (no Ollama)
+      const candidates = await this.scoreCandidates(user)
+      if (candidates.length) {
+        const cappedList = applyDiversityCap(candidates)
+        const rows = cappedList.map((c) => ({
+          libraryItemId: c.libraryItemId,
+          title: c.title,
+          author: c.author,
+          seriesName: c.seriesName,
+          seriesSequence: c.seriesSequence,
+          score: c.score,
+          rationale: null
+        }))
+        await Database.suggestionModel.replaceForUser(user.id, 'next-book', rows)
+      }
+      // Purchase suggestions: leave cache as-is on fallback (per spec)
+    }
+
+    Logger.info(`[SuggestionController] Refresh enqueued for "${user.username}" (reason: ${reason})`)
+    return { nextBook: [], purchase: [] }
   }
 
   /**
@@ -96,7 +135,7 @@ class SuggestionController {
 
     setImmediate(async () => {
       try {
-        await this.refreshBothForUser(user)
+        await this.refreshBothForUser(user, 'manual')
         this._refreshStatus = { status: 'idle', startedAt: null }
       } catch (error) {
         Logger.error(`[SuggestionController] Background refresh failed for user "${user.username}":`, error)

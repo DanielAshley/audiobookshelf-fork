@@ -91,19 +91,25 @@ class CronManager {
     const settings = Database.serverSettings
     if (!settings?.aiEnabled) return
 
-    Logger.info('[CronManager] Running background suggestion refresh for all users')
+    Logger.info('[CronManager] Running background suggestion refresh for all users (enqueueing worker)')
     try {
-      const users = await Database.userModel.findAll({ where: { isActive: true } })
-      for (const user of users) {
-        try {
-          await SuggestionController.refreshBothForUser(user)
-          Logger.debug(`[CronManager] Suggestion refresh complete for user "${user.username}"`)
-        } catch (err) {
-          Logger.error(`[CronManager] Suggestion refresh failed for user "${user.username}":`, err)
-        }
+      const { enqueueSuggestionWorker } = require('../utils/suggestionWorkerEnqueue')
+      const queueDir = process.env.SUGGESTION_WORKER_QUEUE_DIR || '/mnt/hdd1/git/hermes-workers/sections/abs-suggestions/queue'
+
+      // Enqueue ONE request for all users (userId: null)
+      try {
+        enqueueSuggestionWorker({
+          requestedAt: new Date().toISOString(),
+          userId: null,
+          reason: 'interval'
+        }, queueDir)
+      } catch (err) {
+        Logger.error('[CronManager] Failed to enqueue suggestion refresh:', err)
       }
+
+      Logger.info('[CronManager] Suggestion refresh enqueued for all users')
     } catch (err) {
-      Logger.error('[CronManager] Failed to load users for suggestion refresh:', err)
+      Logger.error('[CronManager] Failed to enqueue suggestion refresh:', err)
     }
   }
 

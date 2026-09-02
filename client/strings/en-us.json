@@ -1,7 +1,7 @@
 {
   "ButtonAdd": "Add",
   "ButtonAddApiKey": "Add API Key",
-  "ButtonAIRefreshSuggestions": "Refresh Suggestions Now",
+  "ButtonAIRefreshSuggestions": "Queue suggestion refresh",
   "ButtonAISuggestionAlreadyListened": "Already listened",
   "ButtonAISuggestionDismiss": "Dismiss",
   "ButtonAISuggestionNotInterested": "Not interested",

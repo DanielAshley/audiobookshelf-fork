@@ -2,12 +2,11 @@ const { expect } = require('chai')
 const sinon = require('sinon')
 
 const Database = require('../../../server/Database')
-const SuggestionController = require('../../../server/controllers/SuggestionController')
 const CronManager = require('../../../server/managers/CronManager')
 
 describe('CronManager suggestion refresh', () => {
   let cronManager
-  let refreshBothForUserStub
+  let enqueueStub
   let findAllStub
 
   beforeEach(() => {
@@ -17,7 +16,11 @@ describe('CronManager suggestion refresh', () => {
       { id: '2', username: 'b', isActive: true }
     ])
     sinon.stub(Database, 'userModel').get(() => ({ findAll: findAllStub }))
-    refreshBothForUserStub = sinon.stub(SuggestionController, 'refreshBothForUser').resolves({ nextBook: [], purchase: [] })
+
+    // Mock enqueueSuggestionWorker
+    enqueueStub = sinon.stub()
+    sinon.stub(require('../../../server/utils/suggestionWorkerEnqueue'), 'enqueueSuggestionWorker').callsFake(enqueueStub)
+
     cronManager = new CronManager({}, {})
   })
 
@@ -25,19 +28,20 @@ describe('CronManager suggestion refresh', () => {
     sinon.restore()
   })
 
-  it('calls refreshBothForUser for every active user', async () => {
+  it('enqueues ONE request for all users (userId: null)', async () => {
     await cronManager.runSuggestionRefreshForAllUsers()
 
-    expect(refreshBothForUserStub.calledTwice).to.be.true
-    expect(refreshBothForUserStub.firstCall.args[0].id).to.equal('1')
-    expect(refreshBothForUserStub.secondCall.args[0].id).to.equal('2')
+    expect(enqueueStub.calledOnce).to.be.true
+    const enqueueArgs = enqueueStub.firstCall.args[0]
+    expect(enqueueArgs).to.have.property('requestedAt')
+    expect(enqueueArgs).to.have.property('userId', null)
+    expect(enqueueArgs).to.have.property('reason', 'interval')
   })
 
-  it('still refreshes remaining users when one user fails', async () => {
-    refreshBothForUserStub.onFirstCall().rejects(new Error('boom'))
+  it('still proceeds when enqueue fails', async () => {
+    enqueueStub.rejects(new Error('enqueue failed'))
 
     await cronManager.runSuggestionRefreshForAllUsers()
-
-    expect(refreshBothForUserStub.calledTwice).to.be.true
+    // Should not throw, just log error
   })
 })

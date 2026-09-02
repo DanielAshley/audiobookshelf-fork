@@ -45,11 +45,22 @@ services:
       # /book-processor-handoff/complete. See docs/reprocess-pipeline.md.
       - /mnt/hdd3/audiobooks/abs-handoff:/book-processor-handoff
 
+      # === Suggestion worker queue (SUG-10) ===
+      # Host directory where ABS writes request.json for the Hermes worker to
+      # consume. Mirrors $SUGGESTION_WORKER_QUEUE_DIR inside the container.
+      - /mnt/hdd1/git/hermes-workers/sections/abs-suggestions/queue:/suggestion-worker-queue
+
     restart: unless-stopped
 
     environment:
       # Timezone (change to your local timezone)
       - TZ=America/New_York
+
+      # === Suggestion Worker Queue (SUG-10) ===
+      # ABS writes $SUGGESTION_WORKER_QUEUE_DIR/request.json; the nightly Hermes
+      # worker pipeline (hermes-workers/sections/abs-suggestions) consumes it.
+      # ABS itself never calls Ollama from refresh (cron or manual).
+      - SUGGESTION_WORKER_QUEUE_DIR=/suggestion-worker-queue
 
       # === GPU Queue for Ollama (SUG-06) ===
       # Route suggestion generation through the GPU queue (windows-ollama-queue)
