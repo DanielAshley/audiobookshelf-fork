@@ -271,9 +271,66 @@ Accepts a snapshot-generated suggestion set and imports it into ABS's suggestion
 
 Import is atomic: both `next-book` and `purchase` replacements occur within a single database transaction. If any error occurs during the import, the transaction is rolled back and the suggestion cache remains unchanged.
 
+## Resolve (POST /api/suggestions/resolve)
+
+Resolves a series-gap placeholder or a free-form proposed title/author into a real
+Audible US (English) catalog hit, using the same provider search and validation
+logic ABS already uses for its own purchase suggestions (`purchaseSuggestionResolver.js`
+→ `BookFinder`). This lets the worker research real ASINs without a second HTTP
+stack against Audible — provider rate-limits and cookies stay in one place.
+
+### Request
+
+```json
+{
+  "userId": "...",
+  "kind": "gap",
+  "query": {
+    "seriesName": "Example Series",
+    "nextSequence": "3",
+    "lastBookTitle": "Example Series Book 2",
+    "author": "Example Author"
+  }
+}
+```
+
+`kind: "gap"` — `query` is a `SeriesGap`-shaped object: `{ seriesName, nextSequence, lastBookTitle, author }` (same shape as the snapshot's `seriesGaps[]` entries).
+
+`kind: "search"` — `query` is a free-form proposed title: `{ title, author, seriesName?, seriesSequence?, rationale?, confidence? }`.
+
+### Response
+
+```json
+// resolved
+{
+  "resolved": true,
+  "asin": "B0EXAMPLE1",
+  "title": "Example Series Book 3",
+  "author": "Example Author",
+  "seriesName": "Example Series",
+  "seriesSequence": "3",
+  "coverUrl": "https://...",
+  "score": 0.91,
+  "rationale": "Next in the Example Series series after \"Example Series Book 2\" (Audible US).",
+  "source": "audible"
+}
+```
+
+```json
+// not resolved (no match, or the only match is already owned/suppressed)
+{
+  "resolved": false,
+  "reason": "no Audible US English match, or owned"
+}
+```
+
+### Failure Behavior
+
+Never invents a title or ASIN — a miss returns `resolved: false`, not a guess. Owned titles/ASINs and current suppressions are rejected even if the provider returns a matching hit (defense in depth; ABS's own import validation is the second layer per the Import section above).
+
 ## Authentication
 
-Both endpoints require the requesting user to be an admin (`req.user.isAdminOrUp`). The Hermes worker authenticates using an ABS API key (created via the existing `/api/api-keys` admin endpoint) associated with an admin user. No additional API-key vs admin branching is needed; the existing JWT/API-key authentication resolves the API key to its owning user's `isAdminOrUp` flag.
+All three endpoints require the requesting user to be an admin (`req.user.isAdminOrUp`). The Hermes worker authenticates using an ABS API key (created via the existing `/api/api-keys` admin endpoint) associated with an admin user. No additional API-key vs admin branching is needed; the existing JWT/API-key authentication resolves the API key to its owning user's `isAdminOrUp` flag.
 
 ## Error Codes
 

@@ -1063,6 +1063,87 @@ class SuggestionController {
       res.status(500).json({ error: 'Failed to import suggestions' })
     }
   }
+
+  /**
+   * POST /api/suggestions/resolve
+   * Resolve a candidate (series gap or LLM-proposed title) against Audible US catalog.
+   * Admin only.
+   *
+   * Body: { userId, kind: 'gap'|'search', query }
+   *   - kind 'gap': query = { seriesName, nextSequence, lastBookTitle, author }
+   *   - kind 'search': query = { title, author, seriesName?, seriesSequence?, rationale?, confidence? }
+   *
+   * Returns { resolved: true, asin, title, author, seriesName, seriesSequence, coverUrl, score, rationale, source }
+   *      or { resolved: false, reason }
+   *
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   */
+  async resolveCandidate(req, res) {
+    if (!req.user?.isAdminOrUp) return res.sendStatus(403)
+
+    const { userId, kind, query } = req.body || {}
+    if (!userId) return res.status(400).json({ error: 'userId required' })
+    if (!['gap', 'search'].includes(kind)) return res.status(400).json({ error: 'kind must be "gap" or "search"' })
+    if (!query || typeof query !== 'object') return res.status(400).json({ error: 'query required' })
+
+    try {
+      const user = await Database.userModel.getUserById(userId)
+      if (!user) return res.status(404).json({ error: 'User not found' })
+
+      // Build owned (library + suppressions)
+      const allLibraryItems = await Database.libraryItemModel.findAll({
+        where: { mediaType: 'book' },
+        include: [{ model: Database.bookModel, attributes: ['title', 'asin'] }]
+      })
+      const owned = { titles: new Set(), asins: new Set() }
+      for (const li of allLibraryItems) {
+        const book = li.media || li.book
+        const key = normalizeTitleKey(book?.title)
+        if (key) owned.titles.add(key)
+        const asin = normalizeAsin(book?.asin)
+        if (asin) owned.asins.add(asin)
+      }
+      const suppressions = await Database.suggestionFeedbackModel.getSuppressions(userId)
+      for (const key of suppressions.titleKeys) owned.titles.add(key)
+      for (const a of suppressions.asins) owned.asins.add(a)
+
+      // Build finishedAuthorWeights Map
+      const allProgress = await Database.mediaProgressModel.findAll({ where: { userId: userId } })
+      const finishedBookIds = new Set(allProgress.filter((mp) => mp.isFinished).map((mp) => mp.mediaItemId))
+      const finishedAuthorWeightsArray = await this._buildFinishedAuthorWeights(finishedBookIds)
+      const finishedAuthorWeightsMap = new Map(finishedAuthorWeightsArray.map((w) => [w.name, w.count]))
+
+      const ctx = { finishedAuthorWeights: finishedAuthorWeightsMap }
+
+      let resolved
+      if (kind === 'gap') {
+        resolved = await resolveSeriesGap(query, owned, ctx)
+      } else {
+        resolved = await validateLlmPurchase(query, owned, ctx)
+      }
+
+      if (!resolved) {
+        return res.json({ resolved: false, reason: 'no Audible US English match, or owned' })
+      }
+
+      return res.json({
+        resolved: true,
+        asin: resolved.asin,
+        title: resolved.title,
+        author: resolved.author,
+        seriesName: resolved.seriesName,
+        seriesSequence: resolved.seriesSequence,
+        coverUrl: resolved.coverUrl,
+        score: resolved.score,
+        rationale: resolved.rationale,
+        source: resolved._provider || 'audible'
+      })
+    } catch (error) {
+      Logger.error('[SuggestionController] resolveCandidate failed:', error)
+      return res.status(500).json({ error: 'Failed to resolve candidate' })
+    }
+  }
 }
 
 module.exports = new SuggestionController()
