@@ -62,7 +62,7 @@ class ServerSettings {
 
     this.logLevel = Logger.logLevel
 
-    // AI / Ollama settings (see server/utils/ollama.js)
+    // Ollama settings (see server/utils/ollama.js) — used for metadata lookup, not suggestions
     // OLLAMA_BASE_URL and OLLAMA_MODEL env vars override these at runtime.
     this.aiEnabled = false
     this.ollamaUrl = 'http://localhost:11434'
