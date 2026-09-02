@@ -86,7 +86,15 @@ Returns a JSON object representing the current user's state needed for suggestio
       "genres": ["Fiction"],
       "narrators": ["Example Narrator"]
     }
-  ]
+  ],
+  "taste": {
+    "finishedByGenre": [{ "genre": "Fiction", "count": 3, "lastFinishedAt": "2026-08-15T14:30:00.000Z" }],
+    "finishedByAuthor": [{ "name": "example author", "count": 5 }],
+    "finishedByNarrator": [{ "name": "Example Narrator", "count": 2 }],
+    "dnf": [{ "libraryItemId": "4", "title": "Abandoned Book", "progress": 0.4, "updatedAt": "2026-07-01T10:00:00.000Z" }],
+    "recentlyFinished": [{ "title": "Recently Finished Book", "author": "Example Author", "genres": ["Fiction"], "finishedAt": "2026-08-15T14:30:00.000Z" }],
+    "recentlyAddedUnread": [{ "libraryItemId": "5", "title": "New Unread Book", "addedAt": "2026-08-20T10:00:00.000Z" }]
+  }
 }
 ```
 
@@ -138,6 +146,13 @@ Returns a JSON object representing the current user's state needed for suggestio
   - `author`: Primary author string.
   - `genres`: Array of genre strings.
   - `narrators`: Array of narrator names.
+- `taste`: Object containing user's taste profile with six sub-fields:
+  - `finishedByGenre`: Array of `{ genre, count, lastFinishedAt }` for genres from finished books, sorted by count descending, capped at 20.
+  - `finishedByAuthor`: Array of `{ name, count }` for finished authors (reuses `finishedAuthorWeights`), sorted by count descending, capped at 20.
+  - `finishedByNarrator`: Array of `{ name, count }` for narrators from finished books, sorted by count descending, capped at 20.
+  - `dnf`: Array of `{ libraryItemId, title, progress, updatedAt }` for half-abandoned books (progress >0.1 && <0.85 && not recently active in last 30 days), sorted by updatedAt descending, capped at 20.
+  - `recentlyFinished`: Compact view of last 10 finished books with `finishedAt` timestamp, each including `{ title, author, genres, finishedAt }`.
+  - `recentlyAddedUnread`: Array of `{ libraryItemId, title, addedAt }` for books added in last 14 days with zero progress, sorted by addedAt descending, capped at 20.
 
 ## Import (POST /api/suggestions/import)
 

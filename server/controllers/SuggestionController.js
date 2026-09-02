@@ -919,6 +919,105 @@ class SuggestionController {
       })
     }
 
+    // ── Taste profile (genres, narrators, DNFs, recency) ────────────────────────
+    // Build Map<bookId, ownedEntry> for fast lookup
+    const ownedMap = new Map()
+    for (const entry of owned) {
+      ownedMap.set(entry.bookId, entry)
+    }
+
+    // finishedByGenre: tally genres from finished books, track lastFinishedAt per genre
+    const genreMap = new Map()
+    for (const p of progress.filter(p => p.isFinished)) {
+      const ownedEntry = ownedMap.get(p.bookId)
+      if (!ownedEntry) continue
+      for (const genre of ownedEntry.genres) {
+        const existing = genreMap.get(genre) || { count: 0, lastFinishedAt: null }
+        const updatedAtDate = new Date(p.updatedAt)
+        const lastFinishedAtDate = existing.lastFinishedAt ? new Date(existing.lastFinishedAt) : null
+        const newer = !lastFinishedAtDate || updatedAtDate > lastFinishedAtDate
+        genreMap.set(genre, {
+          genre,
+          count: existing.count + 1,
+          lastFinishedAt: newer ? p.updatedAt : existing.lastFinishedAt
+        })
+      }
+    }
+    const finishedByGenre = [...genreMap.values()]
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 20)
+
+    // finishedByAuthor: reuse existing finishedAuthorWeights (already sorted/capped)
+    const finishedByAuthor = finishedAuthorWeights
+
+    // finishedByNarrator: tally narrators from finished books
+    const narratorMap = new Map()
+    for (const p of progress.filter(p => p.isFinished)) {
+      const ownedEntry = ownedMap.get(p.bookId)
+      if (!ownedEntry) continue
+      for (const narrator of ownedEntry.narrators) {
+        const existing = narratorMap.get(narrator) || { count: 0 }
+        narratorMap.set(narrator, { name: narrator, count: existing.count + 1 })
+      }
+    }
+    const finishedByNarrator = [...narratorMap.values()]
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 20)
+
+    // dnf: half-abandoned books (progress >0.1 && <0.85 && not recently active)
+    const dnf = []
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000
+    const now = Date.now()
+    for (const p of progress) {
+      if (p.isFinished) continue
+      if (p.progress <= 0.1 || p.progress >= 0.85) continue
+      const recentlyActive = p.updatedAt && (now - new Date(p.updatedAt).getTime()) < thirtyDaysMs
+      if (recentlyActive) continue
+      const ownedEntry = ownedMap.get(p.bookId)
+      if (!ownedEntry) continue
+      dnf.push({
+        libraryItemId: p.libraryItemId,
+        title: ownedEntry.title,
+        progress: p.progress,
+        updatedAt: p.updatedAt
+      })
+    }
+    dnf.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+    dnf.length = Math.min(dnf.length, 20)
+
+    // recentlyFinished: compact view from existing finishedProgress (already capped at 30)
+    const tasteRecentlyFinished = finishedProgress.slice(0, 10).map(mp => {
+      const libraryItemId = bookIdToLibraryItemId.get(mp.mediaItemId)
+      if (!libraryItemId) return null
+      const li = libraryItems.find(item => item.id === libraryItemId)
+      if (!li || !li.media) return null
+      const book = li.media
+      const authors = (book.authors || []).map(a => a.name).filter(Boolean)
+      return {
+        title: book.title,
+        author: authors[0] || null,
+        genres: book.genres || [],
+        finishedAt: mp.updatedAt
+      }
+    }).filter(Boolean)
+
+    // recentlyAddedUnread: owned books added within last 14 days with zero progress
+    const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000
+    const progressBookIds = new Set(progress.map(p => p.bookId))
+    const recentlyAddedUnread = []
+    for (const entry of owned) {
+      if (!entry.addedAt) continue
+      const addedRecently = (now - new Date(entry.addedAt).getTime()) < fourteenDaysMs
+      if (!addedRecently) continue
+      if (progressBookIds.has(entry.bookId)) continue
+      recentlyAddedUnread.push({
+        libraryItemId: entry.libraryItemId,
+        title: entry.title,
+        addedAt: entry.addedAt
+      })
+    }
+    recentlyAddedUnread.length = Math.min(recentlyAddedUnread.length, 20)
+
     return {
       schemaVersion: 1,
       generatedAt: new Date().toISOString(),
@@ -929,7 +1028,15 @@ class SuggestionController {
       deterministicNextBook,
       suppressions,
       finishedAuthorWeights,
-      recentlyFinished
+      recentlyFinished,
+      taste: {
+        finishedByGenre,
+        finishedByAuthor,
+        finishedByNarrator,
+        dnf,
+        recentlyFinished: tasteRecentlyFinished,
+        recentlyAddedUnread
+      }
     }
   }
 
