@@ -2,6 +2,12 @@
 
 This document defines the stable contract between Audiobookshelf (ABS) and the Hermes worker for suggestion generation. Once the Hermes worker owns generation, ABS never calls the LLM; instead, it provides a snapshot of its state via `GET /api/suggestions/snapshot` and accepts imported suggestions via `POST /api/suggestions/import`.
 
+## Failure Modes
+
+- **Worker down / unreachable**: ABS's own suggestion cache (populated by the last successful worker import, or by the deterministic cron fallback) keeps serving the 'Suggested Books' shelf. Next-book series-next candidates are still shown (with null rationale if only the deterministic fallback ran); purchase suggestions may be empty or stale — this is expected, not an error.
+- **Queue directory unreachable / enqueue write fails**: `enqueueSuggestionWorker` catches and logs the error; the interval cron retries on its next scheduled tick (per `suggestionRefreshHours`); a scan-triggered enqueue is similarly best-effort and non-blocking.
+- **Import returns 4xx**: the worker's fault (malformed pack, failed hard-rule validation, etc. — see Import's own Failure Behavior subsection below for exact codes); ABS keeps the previous cache untouched, so the shelf does not go empty just because one import attempt was rejected.
+
 ## Snapshot (GET /api/suggestions/snapshot)
 
 Returns a JSON object representing the current user's state needed for suggestion generation. Requires `req.user.isAdminOrUp`.
