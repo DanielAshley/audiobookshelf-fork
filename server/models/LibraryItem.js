@@ -563,7 +563,14 @@ class LibraryItem extends Model {
             entities: aiEntities,
             total: aiEntities.length
           })
-          Logger.info(`[LibraryItem] Suggested Books shelf: ${aiEntities.length} suggestion(s) loaded${aiEntities.length ? '' : ' (empty-state row shown)'} in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`)
+          // Heuristic: if every suggestion has null rationale -> deterministic-only
+          // If at least one has non-null rationale -> worker-generated
+          let suggestionsSource = 'empty'
+          if (aiEntities.length > 0) {
+            const hasWorkerRationale = aiEntities.some((e) => e.aiRationale != null)
+            suggestionsSource = hasWorkerRationale ? 'worker' : 'deterministic'
+          }
+          Logger.info(`[LibraryItem] Suggested Books shelf: ${aiEntities.length} suggestion(s) loaded${aiEntities.length ? '' : ' (empty-state row shown)'} in ${((Date.now() - aiStart) / 1000).toFixed(2)}s suggestions_source=${suggestionsSource}`)
         }
       } catch (aiErr) {
         Logger.warn('[LibraryItem] Failed to load AI suggestions shelf:', aiErr.message)

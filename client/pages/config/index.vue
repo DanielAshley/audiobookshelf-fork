@@ -283,7 +283,10 @@
 </template>
 
 <script>
+import suggestionRefreshPolling from '@/mixins/suggestionRefreshPolling'
+
 export default {
+  mixins: [suggestionRefreshPolling],
   asyncData({ store, redirect }) {
     if (!store.getters['user/getIsAdminOrUp']) {
       redirect('/')
@@ -448,12 +451,17 @@ export default {
       this.updateSettingsKey('ollamaModel', val)
     },
     async refreshSuggestionsNow() {
-      // Manually trigger the suggestions pipeline (regenerates next-book + purchase caches)
+      // Kick the background suggestions pipeline (regenerates next-book + purchase caches).
+      // The endpoint returns immediately (202) with the prior cache; poll for completion
+      // rather than blocking the whole settings page on the Ollama run.
       this.refreshingSuggestions = true
       try {
-        const res = await this.$axios.$post('/api/suggestions/refresh')
-        const nextBook = res?.nextBook?.length || 0
-        const purchase = res?.purchase?.length || 0
+        await this.$axios.$post('/api/suggestions/refresh')
+        this.$toast.success(this.$getString('MessageAISuggestionsRefreshStarted'))
+        await this.waitForSuggestionRefresh()
+        const data = await this.$axios.$get('/api/suggestions').catch(() => null)
+        const nextBook = data?.nextBook?.length || 0
+        const purchase = data?.purchase?.length || 0
         this.$toast.success(this.$getString('MessageAISuggestionsRefreshed', [nextBook, purchase]))
       } catch (error) {
         const msg = error?.response?.data?.error || 'Failed to refresh suggestions'

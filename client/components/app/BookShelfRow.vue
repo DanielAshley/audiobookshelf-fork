@@ -43,11 +43,15 @@
         </div>
       </div>
 
-      <!-- AI rationale strip — only shown for the ai-suggestions shelf -->
-      <div v-if="shelf.id === 'ai-suggestions' && aiRationales.length" class="w-full px-4e py-1e flex gap-4e overflow-x-hidden text-xs text-white/50 italic">
-        <template v-for="(entity, idx) in shelf.entities">
-          <span v-if="entity.aiRationale" :key="entity.id" class="shrink-0 max-w-56 truncate" :title="entity.aiRationale">{{ entity.aiRationale }}</span>
-        </template>
+      <!-- AI rationale + feedback strip — only shown for the ai-suggestions shelf -->
+      <div v-if="shelf.id === 'ai-suggestions' && shelf.entities.length" class="w-full px-4e py-1e flex gap-4e overflow-x-hidden text-xs text-white/50">
+        <div v-for="entity in shelf.entities" :key="entity.id" class="shrink-0 max-w-56 flex items-center gap-1e">
+          <span v-if="entity.aiRationale" class="italic truncate" :title="entity.aiRationale">{{ entity.aiRationale }}</span>
+          <span class="grow" />
+          <button type="button" :aria-label="$strings.ButtonAISuggestionAlreadyListened" :title="$strings.ButtonAISuggestionAlreadyListened" class="material-symbols text-sm hover:text-success" @click="sendSuggestionFeedback(entity, 'already-listened')">check_circle</button>
+          <button type="button" :aria-label="$strings.ButtonAISuggestionNotInterested" :title="$strings.ButtonAISuggestionNotInterested" class="material-symbols text-sm hover:text-warning" @click="sendSuggestionFeedback(entity, 'not-interested')">thumb_down</button>
+          <button type="button" :aria-label="$strings.ButtonAISuggestionDismiss" :title="$strings.ButtonAISuggestionDismiss" class="material-symbols text-sm hover:text-error" @click="sendSuggestionFeedback(entity, 'dismiss')">close</button>
+        </div>
       </div>
 
       <div class="bookshelfDividerCategorized h-6e w-full absolute top-0 left-0 right-0 z-20"></div>
@@ -91,15 +95,21 @@ export default {
     currentLibraryId() {
       return this.$store.state.libraries.currentLibraryId
     },
-    aiRationales() {
-      if (this.shelf.id !== 'ai-suggestions') return []
-      return (this.shelf.entities || []).filter((e) => e.aiRationale)
-    },
     isSelectionMode() {
       return this.$store.getters['globals/getIsBatchSelectingMediaItems']
     }
   },
   methods: {
+    async sendSuggestionFeedback(entity, action) {
+      try {
+        await this.$axios.$post('/api/suggestions/feedback', { type: 'next-book', action, libraryItemId: entity.id })
+        const idx = this.shelf.entities.findIndex((e) => e.id === entity.id)
+        if (idx !== -1) this.shelf.entities.splice(idx, 1)
+        this.$toast.success(this.$getString('MessageAISuggestionFeedbackRecorded'))
+      } catch (error) {
+        this.$toast.error(error?.response?.data?.error || 'Failed to record feedback')
+      }
+    },
     clearSelectedEntities() {
       this.updateSelectionMode(false)
     },

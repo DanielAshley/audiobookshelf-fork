@@ -91,19 +91,54 @@ class CronManager {
     const settings = Database.serverSettings
     if (!settings?.aiEnabled) return
 
-    Logger.info('[CronManager] Running background suggestion refresh for all users')
+    Logger.info('[CronManager] Running background suggestion refresh for all users (enqueueing worker)')
     try {
-      const users = await Database.userModel.findAll({ where: { isActive: true } })
+      const { enqueueSuggestionWorker } = require('../utils/suggestionWorkerEnqueue')
+      const queueDir = process.env.SUGGESTION_WORKER_QUEUE_DIR || '/mnt/hdd1/git/hermes-workers/sections/abs-suggestions/queue'
+
+      // Enqueue ONE request for all users (userId: null)
+      try {
+        enqueueSuggestionWorker({
+          requestedAt: new Date().toISOString(),
+          userId: null,
+          reason: 'interval'
+        }, queueDir)
+      } catch (err) {
+        Logger.error('[CronManager] Failed to enqueue suggestion refresh:', err)
+      }
+
+      Logger.info('[CronManager] Suggestion refresh enqueued for all users')
+    } catch (err) {
+      Logger.error('[CronManager] Failed to enqueue suggestion refresh:', err)
+    }
+
+    // Deterministic fallback fill for users with empty next-book cache
+    try {
+      const users = await Database.userModel.findAll({ where: { isActive: { [Sequelize.Op.not]: false } } })
+      let fillCount = 0
+      let alreadyCachedCount = 0
+
       for (const user of users) {
         try {
-          await SuggestionController.generateNextBookSuggestions(user)
-          Logger.debug(`[CronManager] Suggestion refresh complete for user "${user.username}"`)
-        } catch (err) {
-          Logger.error(`[CronManager] Suggestion refresh failed for user "${user.username}":`, err)
+          const existingSuggestions = await Database.suggestionModel.findAll({
+            where: { userId: user.id, type: 'next-book' },
+            limit: 1
+          })
+
+          if (!existingSuggestions || existingSuggestions.length === 0) {
+            await SuggestionController.generateNextBookSuggestions(user)
+            fillCount++
+          } else {
+            alreadyCachedCount++
+          }
+        } catch (userErr) {
+          Logger.error(`[CronManager] Failed to generate deterministic suggestions for user ${user.id}:`, userErr)
         }
       }
+
+      Logger.info(`[CronManager] Deterministic suggestion fill complete: ${fillCount} users filled, ${alreadyCachedCount} users already had cache`)
     } catch (err) {
-      Logger.error('[CronManager] Failed to load users for suggestion refresh:', err)
+      Logger.error('[CronManager] Failed to run deterministic suggestion fill:', err)
     }
   }
 

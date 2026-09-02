@@ -204,7 +204,7 @@ class Server {
   logFlagsSummary() {
     const ss = Database.serverSettings
     const metadataUpdater = isBuiltinMetadataUpdaterDisabled() ? 'DISABLED' : 'enabled'
-    const ai = ss?.aiEnabled ? `enabled (model="${ss.ollamaModel || 'unset'}" @ ${ss.ollamaUrl}, refresh ${ss.suggestionRefreshHours}h)` : 'disabled'
+    const ai = ss?.aiEnabled ? `enabled (suggestions=worker, refresh ${ss.suggestionRefreshHours}h; metadata Ollama model="${ss.ollamaModel || 'unset'}" @ ${ss.ollamaUrl})` : 'disabled'
     Logger.info(`[Server] Flags: builtin metadata updater ${metadataUpdater} | AI suggestions ${ai}`)
   }
 
