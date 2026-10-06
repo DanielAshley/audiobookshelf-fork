@@ -128,12 +128,13 @@ services:
       # (use a model actually installed on the RTX 5080 box)
       LLM_PRIMARY_PROVIDER: "ollama"
       LLM_FALLBACK_PROVIDER: "none"
-      OLLAMA_BASE_URL: "http://192.168.0.198:8080"
-      OLLAMA_QUEUE_URL: "http://192.168.0.198:8080"
-      OLLAMA_QUEUE_FALLBACK_URL: "http://192.168.0.189:8080"
+      OLLAMA_BASE_URL: "http://192.168.0.126:4000"
+      OLLAMA_QUEUE_URL: ""
+      OLLAMA_QUEUE_FALLBACK_URL: ""
       OLLAMA_QUEUE_CLIENT_ID: "abs-book-processor"
       OLLAMA_QUEUE_PRIORITY: "0"
-      OLLAMA_MODEL: "qwen3:14b"
+      OLLAMA_MODEL: "local-qwen3-14b-bulk"
+      OLLAMA_API_KEY: "${OLLAMA_API_KEY}"
       # Whisper — bundled faster-whisper (empty WHISPER_URL → use the local library)
       WHISPER_MODEL: "medium"
       WHISPER_SECONDS: "120"
