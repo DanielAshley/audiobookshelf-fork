@@ -137,7 +137,8 @@ describe('ReprocessManager.maybeAutoEnqueue (T13.6 auto-fix sweep)', () => {
   })
 
   it('skips with an error log when no root user exists', async () => {
-    await rootUser.destroy()
+    // Upstream blocks destroying type=root; demote so findOne({ type: 'root' }) finds nothing.
+    await rootUser.update({ type: 'admin' })
     await makeItem('Broken', 2)
     await ReprocessManager.maybeAutoEnqueue()
     expect(await Database.reprocessJobModel.count()).to.equal(0)
