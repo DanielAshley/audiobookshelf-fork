@@ -147,6 +147,10 @@ services:
       # Live Audiobookshelf library (already mounted read-only at /abs-library).
       # Series aliasing (f73c9aa) looks in AUDIOBOOKS_LIBRARY_ROOT/<author>.
       AUDIOBOOKS_LIBRARY_ROOT: "/abs-library"
+      # New image always mkdir's the quarantine dir at startup. Virus scan
+      # stays off here (no clamd). Keep the dir on the writable handoff work
+      # mount instead of /app, which the runtime user cannot create.
+      VIRUS_SCAN_QUARANTINE_DIR: "/app/.auto-m4b-work/quarantine"
     volumes:
       # Pipeline work dirs on the shared handoff volume (AUDIOBOOK_BASE=/app)
       - /mnt/hdd3/audiobooks/abs-handoff/new:/app/new
